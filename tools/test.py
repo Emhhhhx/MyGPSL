@@ -66,6 +66,12 @@ CASES = [
     error("duplicate_field", "duplicate parameter or field 'a'"),
 ]
 
+SOKOBAN = Case(
+    "apps/sokoban/main.mhx",
+    stdout=(ROOT / "tests/sokoban-demo.out").read_text(encoding="utf-8"),
+    stdin=(ROOT / "tests/sokoban-demo.in").read_text(encoding="utf-8"),
+)
+
 WIDE_OUTPUT = """30
 9223372036854775808
 -9223372036854775809
@@ -166,7 +172,7 @@ def main():
         print(f"Native execution unavailable: {probe.stderr.strip()}", file=sys.stderr)
         if args.require_native or probe.returncode != 2:
             return 1
-    cases = [*CASES, *compute_cases("interp", False), *compute_cases("auto", native)]
+    cases = [*CASES, SOKOBAN, *compute_cases("interp", False), *compute_cases("auto", native)]
     if native:
         cases.extend(compute_cases("native", True))
     else:
