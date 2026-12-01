@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 
 from .checker import Checker
+from .jit_cpp import Backend, NativeUnavailable
 from .runtime import Interpreter
 from .syntax import Error, Parser, Site
 
@@ -30,11 +31,12 @@ def main():
     try:
         source = args.script.read_text(encoding="utf-8")
         checked = Checker(Parser(source).program())
-        if args.engine == "native" and any(task.compute for task in checked.tasks.values()):
-            print("MHX native backend unavailable", file=sys.stderr)
-            return 2
-        machine = Interpreter(checked, sys.stdin, sys.stdout, profile=args.profile)
+        backend = None if args.engine == "interp" else Backend(checked, required=args.engine == "native")
+        machine = Interpreter(checked, sys.stdin, sys.stdout, backend=backend, profile=args.profile)
         machine.run()
+    except NativeUnavailable as error:
+        print(f"MHX native backend unavailable: {error}", file=sys.stderr)
+        return 2
     except Error as error:
         diagnostic(args.script, error)
         return 1

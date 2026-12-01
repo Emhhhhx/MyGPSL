@@ -29,6 +29,7 @@ class ReadOnlyView:
 
 COMPOSITES = (TypedArray, RecordValue)
 RETRY = object()
+UNAVAILABLE = object()
 COMPARE = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge}
 ARITHMETIC = {"+": operator.add, "-": operator.sub, "*": operator.mul}
 
@@ -384,6 +385,8 @@ class Interpreter:
         try:
             if task.compute and self.backend is not None:
                 result = self.backend.run(task, values)
+                if result is UNAVAILABLE:
+                    return self.invoke_tree(task, values)
                 if result is not RETRY:
                     if stats is not None:
                         stats.native += 1
@@ -452,8 +455,8 @@ class Interpreter:
                 size = require(values[0], int, site)
                 fill = values[1]
                 element = value_type(fill)
-                if size < 0 or element == "none" or is_array(element):
-                    raise s.Error(site, "E_INVALID_ARG", "invalid buffer length or initial value type")
+                if size < 0:
+                    raise s.Error(site, "E_INVALID_ARG", "negative buffer length")
                 try:
                     return TypedArray([fill] * size, element)
                 except (MemoryError, OverflowError):

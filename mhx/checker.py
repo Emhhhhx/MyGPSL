@@ -90,7 +90,7 @@ class Checker:
             self.function = task
             if self.compute and (not task.result or result_of(task) not in COMPUTE_TYPES | {"none"}):
                 self.impure(task.site, "compute tasks require an explicit supported result type")
-            self.annotation(task.result, allow_none=True)
+            self.annotation(task.result)
             self.signature(task.params)
         self.function = None
         self.sequence(self.statements)
@@ -102,6 +102,10 @@ class Checker:
             exits = self.sequence(task.body)
             if result_of(task) != "none" and "next" in exits:
                 fail(task.site, "E_MISSING_RETURN", f"task {task.name!r} may reach end without returning")
+            if task.compute:
+                inputs = {self.symbols[param].key for param in task.params
+                          if is_array(type_of(param.annotation))}
+                self.check_input_writes(task.body, inputs)
         self.function = None
 
     @property
@@ -111,13 +115,12 @@ class Checker:
     def impure(self, site, message):
         fail(site, "E_COMPUTE_IMPURE", message)
 
-    def annotation(self, token, *, allow_none=False):
+    def annotation(self, token):
         if token is None:
             return
         name = token.value
         base = name.removesuffix("[]")
-        if (base in {"int", "str", "bool"} or base in self.records
-                or name == "any[]" or (allow_none and name == "none")):
+        if base in {"int", "str", "bool", "none"} or base in self.records or name == "any[]":
             return
         fail(token.site, "E_UNDECLARED", f"unknown or invalid type {name!r}")
 
@@ -161,6 +164,66 @@ class Checker:
             if self.compute and symbol.permission == "E_READONLY_PARAM":
                 self.impure(root.site, f"cannot modify compute parameter {root.name!r}")
             fail(root.site, symbol.permission, f"cannot write through read-only binding {root.name!r}")
+
+    def input_alias(self, node, aliases):
+        return isinstance(node, s.Name) and self.symbols[node].key in aliases
+
+    def check_input_writes(self, body, inputs):
+        """Track aliases of borrowed arrays across local bindings and control flow."""
+        exits = {"next": set(inputs)}
+        for node in body:
+            if "next" not in exits:
+                break
+            current = exits.pop("next")
+            match node:
+                case s.Declaration() | s.Assign():
+                    target = node.target if isinstance(node, s.Assign) else node
+                    if isinstance(target, s.Index):
+                        if self.input_alias(target.base, current):
+                            self.impure(target.site, "cannot modify an alias of a compute array parameter")
+                    else:
+                        key = self.symbols[target].key
+                        if self.input_alias(node.value, current):
+                            current.add(key)
+                        else:
+                            current.discard(key)
+                    paths = {"next": current}
+                case s.When():
+                    paths = {}
+                    for test, branch in node.branches:
+                        if not self.is_bool(test, False):
+                            self.join_paths(paths, self.check_input_writes(branch, current))
+                        if self.is_bool(test, True):
+                            break
+                    else:
+                        self.join_paths(paths, self.check_input_writes(node.otherwise or (), current))
+                case s.While() | s.For():
+                    carried = current.copy()
+                    while True:
+                        paths = self.check_input_writes(node.body, carried)
+                        updated = carried | paths.get("next", set()) | paths.get("continue", set())
+                        if updated == carried:
+                            break
+                        carried = updated
+                    if isinstance(node, s.For) or not self.is_bool(node.test, True):
+                        paths.setdefault("break", set()).update(carried)
+                    after = paths.pop("break", None)
+                    paths = {"next": after} if after is not None else {}
+                case s.Break():
+                    paths = {"break": current}
+                case s.Continue():
+                    paths = {"continue": current}
+                case s.Return():
+                    paths = {}
+                case _:
+                    paths = {"next": current}
+            self.join_paths(exits, paths)
+        return exits
+
+    @staticmethod
+    def join_paths(paths, other):
+        for kind, aliases in other.items():
+            paths.setdefault(kind, set()).update(aliases)
 
     def sequence(self, body):
         exits = {"next"}
@@ -400,7 +463,7 @@ class Checker:
                 self.require(node.args[0], actuals[0], "int")
                 if actuals[1] not in {"int", "bool"}:
                     self.impure(node.args[1].site, "compute buffer initial value must be int or bool")
-            return actuals[1] + "[]" if actuals[1] and actuals[1] != "none" and not is_array(actuals[1]) else None
+            return actuals[1] + "[]" if actuals[1] else None
         if self.compute and name == "range":
             for arg, typ in zip(node.args, actuals):
                 self.require(arg, typ, "int")
