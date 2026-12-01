@@ -1,0 +1,3 @@
+var global = 3
+task f() -> int do return global end
+print("never runs")

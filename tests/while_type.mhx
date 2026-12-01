@@ -1,1 +1,1 @@
-while 0 { print("bad") }
+while 0 do print("bad") end

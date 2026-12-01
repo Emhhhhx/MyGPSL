@@ -1,2 +1,2 @@
-task pop_item(items) { return pop(mut items) }
+task pop_item(items) do pop(mut items) end
 pop_item([1])

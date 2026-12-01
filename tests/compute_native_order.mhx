@@ -1,0 +1,4 @@
+compute task check(xs: int[], n: int) -> int do
+    return (1 // n) + xs[1]
+end
+check([0], 0)

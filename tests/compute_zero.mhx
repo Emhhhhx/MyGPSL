@@ -1,2 +1,2 @@
-compute task divide(n: int) -> int { return 5 % n }
+compute task divide(n: int) -> int do return 5 % n end
 divide(0)

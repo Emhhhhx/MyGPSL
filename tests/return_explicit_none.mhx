@@ -1,0 +1,3 @@
+task bad() -> int do
+    return none
+end

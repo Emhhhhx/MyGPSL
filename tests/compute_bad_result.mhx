@@ -1,1 +1,1 @@
-compute task f() -> bool { return true }
+compute task f() -> str do return "unsupported" end

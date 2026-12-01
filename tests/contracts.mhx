@@ -1,0 +1,75 @@
+record Part { scores: int[] }
+record Item {
+    part: Part
+    valid: bool
+}
+
+let constant = 10
+task constant_value() -> int do return constant end
+task stop() -> none do
+    return
+    print("unreachable")
+end
+task stop_inline(test: bool) do
+    when test do return elif false do return else return end
+end
+task totals(value: int) -> int do
+    when value < 0 do
+        return (
+            value + 1
+        )
+    elif value == 0 do
+        return 0
+    else
+        return value + 10
+    end
+end
+task observe(readonly: int[], mut writable: int[]) -> int do
+    writable[0] += 1
+    return readonly[0]
+end
+task once(mut log: int[]) -> int do
+    push(mut log, 1)
+    return 0
+end
+
+var original = Item(Part([1]), true)
+let lens = original
+var copy = clone(lens.part)
+copy.scores[0] = 9
+assert(lens.part.scores[0] == 1, "clone detaches a nested object")
+original.part.scores[0] += 2
+assert(lens.part.scores[0] == 3, "read-only views observe another writable alias")
+var xs: int[] = [1]
+assert(observe(xs, mut xs) == 2, "const reference observes mut alias")
+var log: int[] = []
+xs[once(mut log)] -= 1
+assert(len(log) == 1 and xs[0] == 1, "compound assignment evaluates address once")
+
+var cycle = []
+push(mut cycle, cycle)
+var cycle_copy = clone(cycle)
+push(mut cycle_copy[0], 4)
+assert(len(cycle_copy) == 2 and len(cycle) == 1, "clone preserves cycles independently")
+
+var acc = 0
+for x in range(1, 8) do
+    when x == 2 do continue end
+    when x == 5 do break end
+    acc += x
+end
+assert(acc == 8, "range with break and continue")
+for ch in "好呀" do
+    assert(len(ch) == 1, "Unicode iteration")
+end
+assert(constant_value() == 10, "task sees top-level let")
+assert(totals(-2) == -1 and totals(0) == 0 and totals(1) == 11, "elif")
+assert(stop() == none, "bare return consumes no next line")
+assert(stop_inline(true) == none and stop_inline(false) == none, "bare return before branch marker")
+var dynamic = none; ; dynamic = int(" +19 ")
+assert(dynamic == 19 and rand(5, 5) == 5 and clock_ms() <= clock_ms(), "builtins")
+assert(not 1 == 2, "comparison binds ahead of not")
+assert((not true and false) == false, "not binds ahead of and")
+assert(not true or true, "not binds ahead of or")
+assert(not not true, "not is right associative")
+print("contracts ok")

@@ -1,0 +1,5 @@
+compute task make() -> bool[] do
+    return []
+end
+var flags = make()
+push(mut flags, 1)

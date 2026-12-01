@@ -1,27 +1,27 @@
-task fact(n: int) -> int {
-    when n <= 1 { return 1 }
+task fact(n: int) -> int do
+    when n <= 1 do return 1 end
     return n * fact(n - 1)
-}
-let i = 0
-let sum = 0
-while i < 4 {
+end
+var i = 0
+var sum = 0
+while i < 4 do
     let shadow = i
-    set sum = sum + shadow
-    set i = i + 1
-}
+    sum = sum + shadow
+    i = i + 1
+end
 let outer = 7
-when false { print("bad") }
+when false do print("bad")
 
-otherwise { let outer = 2; print(outer) }
+else let outer = 2; print(outer) end
 print(outer)
 print(sum)
 print(fact(6))
-let trace = []
-task mark(mut log, n: int) -> int { push(mut log, n); return n }
-task take(a: int, b: int) -> int { return a - b }
+var trace = []
+task mark(mut log, n: int) -> int do push(mut log, n); return n end
+task take(a: int, b: int) -> int do return a - b end
 print(take(mark(mut trace, 4), mark(mut trace, 9)))
 print(trace)
 print(pop(mut trace))
 print(trace[0])
-task no_result() { return }
+task no_result() do return end
 print(no_result())

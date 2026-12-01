@@ -1,0 +1,7 @@
+compute task change(xs: int[]) -> int do
+    var alias = xs
+    alias = buffer(1, 0)
+    alias[0] += 2
+    return xs[0] + alias[0]
+end
+print(change([7]))

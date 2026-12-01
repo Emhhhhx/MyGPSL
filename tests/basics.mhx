@@ -1,15 +1,15 @@
 # block, dynamic, precedence, wide int, signed division, Unicode and equality
 let value: int = 2 + 3 * 4; print(value)
-print(-7 / 3)
+print(-7 // 3)
 print(-7 % 3)
-print(7 / -3)
+print(7 // -3)
 print(7 % -3)
 print(10 * 99999999999999999999)
-print(true == 1)
+print(true == false)
 print(len("盒子"))
 print("盒子"[1])
-let dynamic = false
-set dynamic = "ok"
+var dynamic = false
+dynamic = "ok"
 print(dynamic + "\t!")
 print(not 1 == 2 and false or true)
 print(true or read())

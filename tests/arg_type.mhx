@@ -1,2 +1,2 @@
-task f(x: str) { print(x) }
+task f(x: str) do print(x) end
 f(2)

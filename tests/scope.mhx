@@ -1,2 +1,2 @@
-when true { let hidden = 1 }
+when true do let hidden = 1 end
 print(hidden)

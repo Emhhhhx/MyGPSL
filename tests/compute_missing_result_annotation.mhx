@@ -1,0 +1,3 @@
+compute task f() do
+    return
+end

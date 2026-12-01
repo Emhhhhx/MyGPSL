@@ -1,2 +1,2 @@
-let x: int = 1
-set x = "oops"
+var x: int = 1
+x = "oops"

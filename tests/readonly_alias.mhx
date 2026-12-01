@@ -1,5 +1,5 @@
-task edit(items) {
-    let alias = items[0]
-    set alias[0] = 9
-}
+task edit(items) do
+    var alias = items[0]
+    alias[0] = 9
+end
 edit([[1]])

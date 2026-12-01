@@ -1,2 +1,2 @@
-compute task f(xs: int[]) -> int { return len(xs) }
+compute task f(xs: int[]) -> int do return len(xs) end
 f([1, false])

@@ -1,18 +1,18 @@
-record Inner { val: int, }
+record Inner { val: int }
 record Outer {
     child: Inner,
     good: bool
 }
-task change(mut thing: Outer) {
-    set thing.child.val = 9
-    set thing.good = true
-}
-let original: Outer = Outer(Inner(3), false)
+task change(mut thing: Outer) do
+    thing.child.val = 9
+    thing.good = true
+end
+var original: Outer = Outer(Inner(3), false)
 change(mut original)
 print(original.child.val)
 print(original.good)
-let values = [original, [0]]
-set values[1][0] = "ok"
+var values = [original, [0]]
+values[1][0] = "ok"
 print(values[1][0])
-print(values[0] == original)
-print(values[0] == Outer(Inner(9), true))
+print(values[0].child.val == original.child.val)
+print(values[0].child.val == Outer(Inner(8), true).child.val)

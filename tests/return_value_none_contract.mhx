@@ -1,0 +1,3 @@
+task emit() do
+    return 9
+end

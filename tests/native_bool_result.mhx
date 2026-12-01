@@ -1,0 +1,5 @@
+compute task check(a: bool, b: bool) -> bool do
+    return not a and b or a == b
+end
+assert(check(false, true) and not check(true, false), "not before and and or")
+print("bool ok")

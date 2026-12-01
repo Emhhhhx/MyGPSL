@@ -1,2 +1,2 @@
-when true {
+when true do
     print("unfinished")

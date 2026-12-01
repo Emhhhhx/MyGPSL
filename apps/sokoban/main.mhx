@@ -4,283 +4,283 @@ record Level { name: str, width: int, height: int, terrain: str, goal_count: int
 record State { player: Point, steps: int }
 record Move { origin: Point, box_from: int, box_to: int }
 
-task load_level(name: str, rows) {
+task load_level(name: str, rows) -> any[] do
     let width = len(rows[0])
     let height = len(rows)
-    let terrain = ""
-    let player = Point(-1, -1)
-    let players = 0
-    let goals = 0
-    let crates = 0
-    let boxes = []
-    let y = 0
-    while y < height {
+    var terrain = ""
+    var player = Point(-1, -1)
+    var players = 0
+    var goals = 0
+    var crates = 0
+    var boxes: bool[] = []
+    var y = 0
+    while y < height do
         let row = rows[y]
-        when len(row) != width {
+        when len(row) != width do
             print("关卡 " + name + " 的地图不是矩形。")
-            return false
-        }
-        let x = 0
-        while x < width {
+            return []
+        end
+        var x = 0
+        while x < width do
             let char = row[x]
             let goal = char == "." or char == "+" or char == "*"
             let crate = char == "$" or char == "*"
-            when char == "@" or char == "+" {
-                set player = Point(x, y)
-                set players = players + 1
-            }
-            when crate {
-                set crates = crates + 1
-            }
-            when goal {
-                set terrain = terrain + "."
-                set goals = goals + 1
-            } otherwise {
-                when char == "#" {
-                    set terrain = terrain + "#"
-                } otherwise {
-                    when char == " " or char == "$" or char == "@" {
-                        set terrain = terrain + " "
-                    } otherwise {
-                        print("地图符号无效，位置 " + text(x) + "," + text(y) + "。")
-                        return false
-                    }
-                }
-            }
+            when char == "@" or char == "+" do
+                player = Point(x, y)
+                players += 1
+            end
+            when crate do
+                crates += 1
+            end
+            when goal do
+                terrain += "."
+                goals += 1
+            else
+                when char == "#" do
+                    terrain += "#"
+                else
+                    when char == " " or char == "$" or char == "@" do
+                        terrain += " "
+                    else
+                        print("地图符号无效，位置 " + str(x) + "," + str(y) + "。")
+                        return []
+                    end
+                end
+            end
             push(mut boxes, crate)
-            set x = x + 1
-        }
-        set y = y + 1
-    }
-    when players != 1 or goals == 0 or crates != goals {
+            x += 1
+        end
+        y += 1
+    end
+    when players != 1 or goals == 0 or crates != goals do
         print("关卡 " + name + " 需要一名玩家，以及等量的箱子和目标。")
-        return false
-    }
+        return []
+    end
     return [Level(name, width, height, terrain, goals), State(player, 0), boxes]
-}
+end
 
-task cell(level: Level, point: Point) -> int {
+task cell(level: Level, point: Point) -> int do
     return point.y * level.width + point.x
-}
+end
 
-task inside(level: Level, point: Point) -> bool {
+task inside(level: Level, point: Point) -> bool do
     return point.x >= 0 and point.x < level.width and point.y >= 0 and point.y < level.height
-}
+end
 
-task wall(level: Level, point: Point) -> bool {
+task wall(level: Level, point: Point) -> bool do
     return not inside(level, point) or level.terrain[cell(level, point)] == "#"
-}
+end
 
-task offset(point: Point, delta: Point) -> Point {
+task offset(point: Point, delta: Point) -> Point do
     return Point(point.x + delta.x, point.y + delta.y)
-}
+end
 
-task tile(level: Level, player: int, boxes, index: int) -> str {
+task tile(level: Level, player: int, boxes, index: int) -> str do
     let ground = level.terrain[index]
-    when index == player {
-        when ground == "." {
+    when index == player do
+        when ground == "." do
             return "+"
-        }
+        end
         return "@"
-    }
-    when boxes[index] {
-        when ground == "." {
+    end
+    when boxes[index] do
+        when ground == "." do
             return "*"
-        }
+        end
         return "$"
-    }
+    end
     return ground
-}
+end
 
-task goals_filled(level: Level, boxes) -> int {
-    let filled = 0
-    let index = 0
-    while index < len(boxes) {
-        when boxes[index] and level.terrain[index] == "." {
-            set filled = filled + 1
-        }
-        set index = index + 1
-    }
+task goals_filled(level: Level, boxes) -> int do
+    var filled = 0
+    var index = 0
+    while index < len(boxes) do
+        when boxes[index] and level.terrain[index] == "." do
+            filled += 1
+        end
+        index += 1
+    end
     return filled
-}
+end
 
-task render(number: int, level: Level, state: State, boxes) {
+task render(number: int, level: Level, state: State, boxes) do
     print("")
-    print("第 " + text(number) + " 关 " + level.name)
-    print("步数 " + text(state.steps) + "，目标 " + text(goals_filled(level, boxes)) + "/" + text(level.goal_count))
+    print("第 " + str(number) + " 关 " + level.name)
+    print("步数 " + str(state.steps) + "，目标 " + str(goals_filled(level, boxes)) + "/" + str(level.goal_count))
     let player = cell(level, state.player)
-    let y = 0
-    while y < level.height {
-        let row = ""
-        let x = 0
-        while x < level.width {
+    var y = 0
+    while y < level.height do
+        var row = ""
+        var x = 0
+        while x < level.width do
             let index = y * level.width + x
-            set row = row + tile(level, player, boxes, index)
-            set x = x + 1
-        }
+            row += tile(level, player, boxes, index)
+            x += 1
+        end
         print(row)
-        set y = y + 1
-    }
-}
+        y += 1
+    end
+end
 
-task try_step(level: Level, mut state: State, mut boxes, mut history, delta: Point) -> str {
+task try_step(level: Level, mut state: State, mut boxes, mut history, delta: Point) -> str do
     let destination = offset(state.player, delta)
-    when wall(level, destination) {
+    when wall(level, destination) do
         return "前方有墙。"
-    }
+    end
     let first = cell(level, destination)
-    let moved_from = -1
-    let moved_to = -1
-    when boxes[first] {
+    var moved_from = -1
+    var moved_to = -1
+    when boxes[first] do
         let beyond = offset(destination, delta)
-        when wall(level, beyond) {
+        when wall(level, beyond) do
             return "箱子前方有墙。"
-        }
+        end
         let second = cell(level, beyond)
-        when boxes[second] {
+        when boxes[second] do
             return "无法同时推动两个箱子。"
-        }
-        set boxes[first] = false
-        set boxes[second] = true
-        set moved_from = first
-        set moved_to = second
-    }
+        end
+        boxes[first] = false
+        boxes[second] = true
+        moved_from = first
+        moved_to = second
+    end
     push(mut history, Move(state.player, moved_from, moved_to))
-    set state.player = destination
-    set state.steps = state.steps + 1
-    when moved_from >= 0 {
+    state.player = destination
+    state.steps += 1
+    when moved_from >= 0 do
         return "推动了一个箱子。"
-    }
+    end
     return ""
-}
+end
 
-task undo(mut state: State, mut boxes, mut history) -> str {
-    when len(history) == 0 {
+task undo(mut state: State, mut boxes, mut history) -> str do
+    when len(history) == 0 do
         return "没有可以撤销的操作。"
-    }
+    end
     let action: Move = pop(mut history)
-    set state.player = action.origin
-    set state.steps = state.steps - 1
-    when action.box_from >= 0 {
-        set boxes[action.box_to] = false
-        set boxes[action.box_from] = true
-    }
+    state.player = action.origin
+    state.steps -= 1
+    when action.box_from >= 0 do
+        boxes[action.box_to] = false
+        boxes[action.box_from] = true
+    end
     return "已撤销。"
-}
+end
 
-task direction(key: str) -> Point {
-    when key == "w" or key == "W" { return Point(0, -1) }
-    when key == "a" or key == "A" { return Point(-1, 0) }
-    when key == "s" or key == "S" { return Point(0, 1) }
-    when key == "d" or key == "D" { return Point(1, 0) }
+task direction(key: str) -> Point do
+    when key == "w" or key == "W" do return Point(0, -1) end
+    when key == "a" or key == "A" do return Point(-1, 0) end
+    when key == "s" or key == "S" do return Point(0, 1) end
+    when key == "d" or key == "D" do return Point(1, 0) end
     return Point(0, 0)
-}
+end
 
-task help() {
+task help() do
     print("W/A/S/D 移动，U 撤销，R 重开，M 返回菜单，Q 退出。")
     print("@ 玩家，$ 箱子，. 目标，* 箱子在目标上，+ 玩家在目标上。")
     print("每次输入一个字符并按回车，输入 ? 可重看帮助。")
-}
+end
 
-task play(number: int, definition) -> str {
-    let loaded = load_level(definition[0], definition[1])
-    when loaded == false {
+task play(number: int, definition) -> str do
+    var loaded = load_level(definition[0], definition[1])
+    when len(loaded) == 0 do
         return "menu"
-    }
+    end
     let level: Level = loaded[0]
-    let state: State = loaded[1]
-    let boxes = loaded[2]
-    let history = []
-    let redraw = true
-    while true {
-        when redraw {
+    var state: State = loaded[1]
+    var boxes = loaded[2]
+    var history: Move[] = []
+    var redraw = true
+    while true do
+        when redraw do
             render(number, level, state, boxes)
-        }
-        set redraw = false
-        when goals_filled(level, boxes) == level.goal_count {
-            print("通关，用了 " + text(state.steps) + " 步。")
+        end
+        redraw = false
+        when goals_filled(level, boxes) == level.goal_count do
+            print("通关，用了 " + str(state.steps) + " 步。")
             return "won"
-        }
+        end
         print("输入操作")
         let key = read()
-        when key == "q" or key == "Q" { return "quit" }
-        when key == "m" or key == "M" { return "menu" }
-        when key == "r" or key == "R" { return "restart" }
-        when key == "?" {
+        when key == "" or key == "q" or key == "Q" do return "quit" end
+        when key == "m" or key == "M" do return "menu" end
+        when key == "r" or key == "R" do return "restart" end
+        when key == "?" do
             help()
-        } otherwise {
-            when key == "u" or key == "U" {
+        else
+            when key == "u" or key == "U" do
                 let can_undo = len(history) > 0
                 print(undo(mut state, mut boxes, mut history))
-                set redraw = can_undo
-            } otherwise {
+                redraw = can_undo
+            else
                 let delta = direction(key)
-                when delta.x == 0 and delta.y == 0 {
+                when delta.x == 0 and delta.y == 0 do
                     print("未知操作。输入 ? 查看帮助。")
-                } otherwise {
+                else
                     let before = state.steps
                     let message = try_step(level, mut state, mut boxes, mut history, delta)
-                    when message != "" { print(message) }
-                    set redraw = state.steps != before
-                }
-            }
-        }
-    }
-}
+                    when message != "" do print(message) end
+                    redraw = state.steps != before
+                end
+            end
+        end
+    end
+end
 
-task choose(levels) -> int {
+task choose(levels) -> int do
     print("")
     print("选择关卡")
-    let i = 0
-    while i < len(levels) {
-        print(text(i + 1) + "  " + levels[i][0])
-        set i = i + 1
-    }
+    var i = 0
+    while i < len(levels) do
+        print(str(i + 1) + "  " + levels[i][0])
+        i += 1
+    end
     print("输入关卡编号或 Q 退出。")
-    while true {
+    while true do
         let choice = read()
-        when choice == "q" or choice == "Q" {
+        when choice == "" or choice == "q" or choice == "Q" do
             return -1
-        }
-        set i = 0
-        while i < len(levels) {
-            when choice == text(i + 1) {
+        end
+        i = 0
+        while i < len(levels) do
+            when choice == str(i + 1) do
                 return i
-            }
-            set i = i + 1
-        }
+            end
+            i += 1
+        end
         print("关卡编号无效，请重试。")
-    }
-}
+    end
+end
 
-task run_game(levels) {
+task run_game(levels) do
     print("MHX 终端推箱子")
     help()
-    let index = choose(levels)
-    while index >= 0 {
+    var index = choose(levels)
+    while index >= 0 do
         let result = play(index + 1, levels[index])
-        when result == "quit" {
-            set index = -1
-        } otherwise {
-            when result == "restart" {
+        when result == "quit" do
+            index = -1
+        else
+            when result == "restart" do
                 print("已重开本关。")
-            } otherwise {
-                when result == "won" {
-                    set index = index + 1
-                    when index == len(levels) {
+            else
+                when result == "won" do
+                    index += 1
+                    when index == len(levels) do
                         print("全部关卡已通关。")
-                        set index = choose(levels)
-                    } otherwise {
+                        index = choose(levels)
+                    else
                         print("进入下一关。")
-                    }
-                } otherwise {
-                    set index = choose(levels)
-                }
-            }
-        }
-    }
+                    end
+                else
+                    index = choose(levels)
+                end
+            end
+        end
+    end
     print("再见。")
-}
+end
 
 let levels = [
     ["初次推动", [

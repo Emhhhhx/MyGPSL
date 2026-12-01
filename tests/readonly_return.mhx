@@ -1,3 +1,3 @@
-task get(items) { return items[0] }
-let result = get([[1]])
+task get(items) -> int[] do return items[0] end
+var result = get([[1]])
 push(mut result, 2)

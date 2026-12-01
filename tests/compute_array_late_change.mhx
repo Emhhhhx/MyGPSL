@@ -1,7 +1,7 @@
-task change(mut xs) -> int {
-    set xs[0] = false
+task change(mut xs) -> int do
+    xs[0] = false
     return 0
-}
-compute task f(xs: int[], ignored: int) -> int { return xs[0] }
-let a = [1]
+end
+compute task f(xs: int[], ignored: int) -> int do return xs[0] end
+var a = [1]
 f(a, change(mut a))

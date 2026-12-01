@@ -1,0 +1,4 @@
+task bad() -> int do
+    return
+    42
+end

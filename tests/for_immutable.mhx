@@ -1,0 +1,2 @@
+var xs = [[1]]
+for item in xs do item[0] = 2 end

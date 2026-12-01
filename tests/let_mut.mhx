@@ -1,0 +1,3 @@
+record R { xs: int[] }
+let r = R([1])
+push(mut r.xs, 2)

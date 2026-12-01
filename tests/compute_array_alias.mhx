@@ -1,1 +1,5 @@
-compute task f(xs: int[]) -> int { let alias = xs; return 1 }
+compute task f(xs: int[]) -> int do
+    let alias = xs
+    return len(alias)
+end
+print(f([1, 2]))

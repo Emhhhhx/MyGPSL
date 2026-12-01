@@ -1,2 +1,2 @@
-task f() -> int {}
+task f() -> int do end
 f()

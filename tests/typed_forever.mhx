@@ -1,0 +1,3 @@
+task forever() -> int do
+    while true do continue end
+end

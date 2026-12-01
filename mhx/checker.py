@@ -100,7 +100,7 @@ class Checker:
             for param in task.params:
                 self.declare(param, type_of(param.annotation), None if param.mutable else "E_READONLY_PARAM")
             exits = self.sequence(task.body)
-            if result_of(task) != "none" and "next" in exits:
+            if result_of(task) != "none" and ("next" in exits or "return" not in exits):
                 fail(task.site, "E_MISSING_RETURN", f"task {task.name!r} may reach end without returning")
             if task.compute:
                 inputs = {self.symbols[param].key for param in task.params
@@ -246,7 +246,7 @@ class Checker:
         typ = self.expression(node)
         if self.compute:
             self.require(node, typ, "bool")
-        elif isinstance(node, s.Literal) and typ != "bool":
+        elif self.literal_type(node) not in (None, "bool"):
             fail(node.site, "E_TYPE_MISMATCH", "condition must be bool")
 
     def require(self, node, actual, expected):
@@ -331,17 +331,24 @@ class Checker:
         return isinstance(node, s.Literal) and node.value is value
 
     @staticmethod
-    def literal_conflict(node, actual, expected):
+    def literal_type(node):
         if isinstance(node, s.Literal):
-            return actual != expected
+            return SCALARS[type(node.value)]
+        if isinstance(node, s.Unary) and node.op == "-" and isinstance(node.value, s.Literal):
+            if type(node.value.value) is int:
+                return "int"
+        if isinstance(node, s.Array):
+            return "any[]"
+        return None
+
+    def literal_conflict(self, node, actual, expected):
         if isinstance(node, s.Array):
             if not is_array(expected):
                 return True
             return expected != "any[]" and any(
-                isinstance(item, s.Literal) and SCALARS[type(item.value)] != expected[:-2]
-                for item in node.items
+                self.literal_type(item) not in (None, expected[:-2]) for item in node.items
             )
-        return False
+        return self.literal_type(node) is not None and actual != expected
 
     def expression(self, node, expected=None, *, allow_range=False):
         typ = self.infer(node, expected)

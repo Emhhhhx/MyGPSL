@@ -1,6 +1,6 @@
-compute task f() -> int {
-    let work = buffer(1, 0)
-    set work[-1] = 9 / 0
+compute task f() -> int do
+    var work = buffer(1, 0)
+    work[-1] = 9 // 0
     return 0
-}
+end
 f()

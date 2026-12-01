@@ -1,0 +1,79 @@
+compute task echo(xs: int[]) -> int[] do
+    return xs
+end
+
+compute task empty_ints() -> int[] do
+    return []
+end
+
+compute task make_flags(n: int) -> bool[] do
+    var flags: bool[] = buffer(n, false)
+    for i in range(n) do
+        when i == 1 do continue end
+        flags[i] = not i == 9
+    end
+    return flags
+end
+
+compute task use_flags(flags: bool[]) -> int do
+    var count = 0
+    for flag in flags do
+        when flag do count += 1 end
+    end
+    return count
+end
+
+compute task adjust(n: int) -> int[] do
+    var data: int[] = [4, n, 5]
+    data[1] += 1
+    data[2] += data[1]
+    return data
+end
+
+compute task pipeline(n: int) -> int[] do
+    var middle = adjust(n)
+    var copy = echo(middle)
+    copy[0] += 1
+    when middle[0] != 4 do return [] end
+    return copy
+end
+
+compute task no_output(n: int) -> none do
+    when n == 0 do return end
+    return none
+end
+
+compute task even(n: int) -> bool do
+    when n == 0 do return true end
+    return odd(n - 1)
+end
+
+compute task odd(n: int) -> bool do
+    when n == 0 do return false end
+    return even(n - 1)
+end
+
+var source: int[] = [1, 2]
+var result = echo(source)
+result[0] = 9
+assert(source[0] == 1 and result[0] == 9, "array result is independent")
+var empty = empty_ints()
+assert(len(empty) == 0, "empty int[]")
+push(mut empty, 1)
+
+var flags = make_flags(3)
+assert(use_flags(flags) == 2 and not flags[1], "bool[] typed iteration")
+flags[0] = false
+assert(make_flags(3)[0], "independent bool[] results")
+var no_flags = make_flags(0)
+assert(len(no_flags) == 0, "empty bool[]")
+push(mut no_flags, true)
+
+var through = pipeline(8)
+assert(through[0] == 5 and through[1] == 9 and through[2] == 14, "native peers")
+var wide = pipeline(9223372036854775807)
+assert(wide[0] == 5 and wide[1] == 9223372036854775808 and wide[2] == 9223372036854775813,
+       "full array after outer entry replay")
+assert(even(6), "mutually recursive compute calls")
+assert(no_output(0) == none, "explicit none result")
+print("arrays ok")

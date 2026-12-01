@@ -1,0 +1,7 @@
+compute task inner(xs: int[]) -> int do
+    return xs[1]
+end
+compute task outer() -> int do
+    return inner([5])
+end
+outer()

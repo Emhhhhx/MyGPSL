@@ -1,0 +1,2 @@
+var maybe = none
+var value: str = maybe

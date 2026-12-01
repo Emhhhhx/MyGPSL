@@ -1,1 +1,1 @@
-compute task f(x) -> int { return x }
+compute task f(x) -> int do return x end

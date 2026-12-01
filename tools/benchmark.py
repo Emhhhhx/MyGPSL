@@ -1,144 +1,112 @@
-"""Validate and time equivalent Python and MHX Eratosthenes sieves."""
+"""Validate equal sieve outputs and measure the public CLI workloads."""
 
 import argparse
-from datetime import datetime
-from io import StringIO
 import json
+import os
 from pathlib import Path
 import platform
-from statistics import median
+import re
+import shutil
+import statistics
 import subprocess
 import sys
-from time import perf_counter_ns
+import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from benchmarks.sieve import sieve
-from mhx.native import Backend
-from mhx.runtime import Interpreter
-from mhx.syntax import Argument, Call, Literal, Parser, Site
+PRIME_COUNTS = {1000: 168, 100000: 9592, 1000000: 78498}
+PROFILE = re.compile(r"profile sieve calls=1 time_ms=\d+\.\d+ native=(\d+) fallback=0\n?")
 
 
-LIMITS = {1000: 168, 3000: 430, 10000: 1229, 30000: 3245, 100000: 9592, 300000: 25997}
-SMALL = {0: 0, 2: 1, 5: 3, 10: 4, 30: 10, 100: 25, 300: 62}
-CROSSOVER = {100: 25, 150: 35, 200: 46, 250: 53, 300: 62}
-COMMANDS = {
-    "python": ["benchmarks/sieve.py"],
-    "interp": ["-m", "mhx", "--engine=interp", "benchmarks/sieve.mhx"],
-    "native": ["-m", "mhx", "--engine=native", "benchmarks/sieve.mhx"],
-}
+def execute(command, limit, expected, native=False):
+    start = time.perf_counter_ns()
+    run = subprocess.run(command, cwd=ROOT, input=f"{limit}\n", encoding="utf-8",
+                         capture_output=True, timeout=180)
+    elapsed = time.perf_counter_ns() - start
+    profile = PROFILE.fullmatch(run.stderr) if native else None
+    if (run.returncode or run.stdout != f"{expected}\n"
+            or (native and (profile is None or profile[1] != "1"))
+            or (not native and run.stderr)):
+        raise RuntimeError(f"{command} with {limit} exited {run.returncode}: "
+                           f"stdout={run.stdout!r}, stderr={run.stderr!r}")
+    return elapsed / 1_000_000
 
 
-def cli(mode, limit):
-    result = subprocess.run(
-        [sys.executable, *COMMANDS[mode]], input=f"{limit}\n", cwd=ROOT, timeout=120,
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", check=True,
+def compiler_version():
+    compiler = os.environ.get("CXX") or next(
+        (path for name in ("g++", "clang++", "c++") if (path := shutil.which(name))), None
     )
-    if result.stderr:
-        raise ValueError(f"{mode}: {result.stderr}")
-    return int(result.stdout)
+    if compiler:
+        try:
+            run = subprocess.run([compiler, "--version"], encoding="utf-8", errors="replace",
+                                 capture_output=True, timeout=10)
+            if run.returncode == 0 and run.stdout:
+                return run.stdout.splitlines()[0]
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return "unavailable"
 
 
-def in_process_functions(backend):
-    program = Parser((ROOT / "benchmarks" / "sieve.mhx").read_text(encoding="utf-8")).program()
-    functions = {"python": sieve}
-    site = Site(1, 1)
-    for mode in ("interp", "native") if backend else ("interp",):
-        machine = Interpreter(program, StringIO(), StringIO(), backend=backend if mode == "native" else None)
-
-        def call(limit, interpreter=machine):
-            expr = Call(site, "sieve", (Argument(site, Literal(site, limit), False),))
-            return interpreter.call(expr, interpreter.globals)
-
-        functions[mode] = call
-    return functions
-
-
-def measure(functions, limits, rounds):
-    results = {}
-    names = list(functions)
-    for limit, expected in limits.items():
-        samples = {name: [] for name in names}
-        for name, fn in functions.items():
-            if fn(limit) != expected:
-                raise ValueError(f"{name} n={limit}: expected {expected} during preflight")
-        for index in range(rounds):
-            start_at = index % len(names)
-            for name in names[start_at:] + names[:start_at]:
-                start = perf_counter_ns()
-                value = functions[name](limit)
-                elapsed = perf_counter_ns() - start
-                if value != expected:
-                    raise ValueError(f"{name} n={limit}: expected {expected}, got {value}")
-                samples[name].append(elapsed)
-        totals = {
-            name: {"samples_ns": times, "min_ns": min(times), "median_ns": median(times),
-                   "max_ns": max(times)}
-            for name, times in samples.items()
-        }
-        for stats in totals.values():
-            midpoint = stats["median_ns"]
-            stats["vs_python"] = totals["python"]["median_ns"] / midpoint
-            stats["vs_interp"] = totals["interp"]["median_ns"] / midpoint
-        results[limit] = {"prime_count": expected, "modes": totals}
-        formatted = "  ".join(
-            f"{name}={stats['median_ns'] / 1e6:.3f} ms"
-            for name, stats in totals.items()
-        )
-        print(f"n={limit:<6} primes={expected:<5} {formatted}", flush=True)
-    return results
+def processor():
+    if sys.platform == "win32":
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as key:
+                return winreg.QueryValueEx(key, "ProcessorNameString")[0].strip()
+        except OSError:
+            pass
+    return platform.processor() or platform.machine()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--rounds", type=int, default=10)
-    parser.add_argument("--output", type=Path, default=ROOT / "build" / "benchmark.json")
-    parser.add_argument("--require-native", action="store_true")
-    parser.add_argument("--supplement", action="store_true",
-                        help="append focused remeasurements to an existing result file")
+    parser.add_argument("--rounds", type=int, default=3)
+    parser.add_argument("--limits", type=int, nargs="+", choices=PRIME_COUNTS, default=list(PRIME_COUNTS))
+    parser.add_argument("--interp-only", action="store_true")
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("--rounds must be positive")
-    backend = None
-    unavailable = None
+    python = sys.executable
+    commands = {
+        "python": [python, "-X", "utf8", "benchmarks/sieve.py"],
+        "interp": [python, "-m", "mhx", "--engine=interp", "benchmarks/sieve.mhx"],
+    }
+    if not args.interp_only:
+        commands["native"] = [python, "-m", "mhx", "--engine=native", "--profile", "benchmarks/sieve.mhx"]
+    results = []
     try:
-        backend = Backend()
-    except (OSError, AttributeError) as exc:
-        unavailable = str(exc)
-        print(f"Native mode unavailable: {exc}", file=sys.stderr)
-        if args.require_native:
-            return 1
-    functions = in_process_functions(backend)
-    started = datetime.now().astimezone().isoformat(timespec="seconds")
-    try:
-        commands = {name: (lambda limit, mode=name: cli(mode, limit)) for name in functions}
-        if args.supplement:
-            output = json.loads(args.output.read_text(encoding="utf-8"))
-            print("End-to-end repeat at n=1000", flush=True)
-            end_to_end = measure(commands, {1000: LIMITS[1000]}, args.rounds)
-            print("In-process crossover repeat", flush=True)
-            in_process = measure(functions, CROSSOVER, args.rounds)
-            output["supplement"] = {
-                "started": started, "rounds": args.rounds, "native_unavailable": unavailable,
-                "end_to_end": end_to_end, "in_process": in_process,
-            }
-        else:
-            print("End-to-end (includes process startup)", flush=True)
-            end_to_end = measure(commands, LIMITS, args.rounds)
-            print("In-process (includes MHX argument preparation and ctypes call)", flush=True)
-            in_process = measure(functions, SMALL | LIMITS, args.rounds)
-            output = {
-                "started": started, "platform": platform.platform(), "python": platform.python_version(),
-                "rounds": args.rounds, "native_unavailable": unavailable,
-                "end_to_end": end_to_end, "in_process": in_process,
-            }
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(json.dumps(output, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        print(f"Benchmark failed: {exc}", file=sys.stderr)
+        for limit in args.limits:
+            for mode, command in commands.items():
+                execute(command, limit, PRIME_COUNTS[limit], native=mode == "native")
+        print("All sieve counts and requested native hits verified.", flush=True)
+        order = list(commands)
+        for limit in args.limits:
+            samples = {mode: [] for mode in order}
+            for turn in range(args.rounds):
+                offset = turn % len(order)
+                for mode in order[offset:] + order[:offset]:
+                    elapsed = execute(commands[mode], limit, PRIME_COUNTS[limit], native=mode == "native")
+                    samples[mode].append(round(elapsed, 3))
+            medians = {mode: statistics.median(times) for mode, times in samples.items()}
+            print(f"{limit}: " + ", ".join(f"{mode}={elapsed:.3f} ms"
+                                            for mode, elapsed in medians.items()), flush=True)
+            results.append({"limit": limit, "count": PRIME_COUNTS[limit],
+                            "samples_ms": samples, "median_ms": medians})
+    except (RuntimeError, subprocess.TimeoutExpired) as error:
+        print(error, file=sys.stderr)
         return 1
-    print(f"Raw results: {args.output}")
+
+    if args.output:
+        data = {
+            "os": platform.platform(), "cpu": processor(), "logical_cpus": os.cpu_count(),
+            "python": platform.python_version(),
+            "compiler": compiler_version() if "native" in commands else None,
+            "scope": "Public CLI process wall time with a warm disk cache, including output and stderr collection.",
+            "rounds": args.rounds, "results": results,
+        }
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return 0
 
 

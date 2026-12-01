@@ -1,2 +1,2 @@
-task f() -> int { return false }
+task f() -> int do return false end
 f()

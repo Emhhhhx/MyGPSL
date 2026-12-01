@@ -1,4 +1,4 @@
-compute task f() -> int {
-    when false { print(1) }
+compute task f() -> int do
+    when false do print(1) end
     return 0
-}
+end

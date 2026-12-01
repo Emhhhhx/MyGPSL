@@ -1,0 +1,3 @@
+let original = [1]
+var alias = original
+push(mut alias, 2)

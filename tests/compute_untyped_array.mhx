@@ -1,0 +1,4 @@
+compute task make() -> int do
+    var values = [1]
+    return len(values)
+end

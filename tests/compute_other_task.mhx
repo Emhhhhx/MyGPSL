@@ -1,2 +1,2 @@
-task value() -> int { return 1 }
-compute task f() -> int { return value() }
+task value() -> int do return 1 end
+compute task f() -> int do return value() end

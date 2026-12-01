@@ -1,6 +1,6 @@
-compute task f(n: int) -> int {
+compute task f(n: int) -> int do
     let x = n + 9223372036854775807
     let work = buffer(0, 0)
     return work[x]
-}
+end
 f(1)

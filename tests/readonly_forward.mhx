@@ -1,3 +1,3 @@
-task edit(mut items) { push(mut items, 9) }
-task forward(items) { edit(mut items[0]) }
+task edit(mut items) do push(mut items, 9) end
+task forward(items) do edit(mut items[0]) end
 forward([[1]])

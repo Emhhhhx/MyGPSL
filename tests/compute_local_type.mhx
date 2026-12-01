@@ -1,5 +1,5 @@
-compute task f() -> int {
-    let count = 1
-    set count = true
+compute task f() -> int do
+    var count = 1
+    count = true
     return count
-}
+end
