@@ -1,0 +1,34 @@
+compute task sieve(limit: int) -> int {
+    let marked = buffer(limit + 1, 0)
+    let count = 0
+    let candidate = 2
+    while candidate <= limit {
+        when marked[candidate] == 0 {
+            set count = count + 1
+            when candidate <= limit / candidate {
+                let multiple = candidate * candidate
+                while multiple <= limit {
+                    set marked[multiple] = 1
+                    set multiple = multiple + candidate
+                }
+            }
+        }
+        set candidate = candidate + 1
+    }
+    return count
+}
+
+print(sieve(parse_limit(read())))
+
+task parse_limit(line: str) -> int {
+    let digits = "0123456789"
+    let number = 0
+    let i = 0
+    while i < len(line) {
+        let digit = 0
+        while digits[digit] != line[i] { set digit = digit + 1 }
+        set number = number * 10 + digit
+        set i = i + 1
+    }
+    return number
+}
