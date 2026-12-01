@@ -1,0 +1,5 @@
+compute task f() -> int {
+    let work = buffer(-1, 0)
+    return len(work)
+}
+f()

@@ -1,0 +1,2 @@
+compute task divide(n: int) -> int { return 5 % n }
+divide(0)

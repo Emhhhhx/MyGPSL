@@ -3,6 +3,7 @@
 import argparse
 from dataclasses import dataclass
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -18,6 +19,7 @@ class Case:
     stdin: str = ""
     code: int = 0
     flags: tuple = ()
+    profile: tuple = ()
 
 
 def error(name, diagnostic):
@@ -30,6 +32,7 @@ CASES = [
     Case("examples/player.mhx", " HP=60\n", stdin="\n"),
     Case("examples/player.mhx", "Lin HP=60\n", stdin="Lin"),
     Case("tests/empty.mhx"),
+    Case("tests/no_final_newline.mhx", "42\n"),
     Case("tests/basics.mhx", '14\n-3\n2\n-3\n-2\n999999999999999999990\nfalse\n2\n子\n'
          'ok\t!\ntrue\ntrue\nfalse\n2\nx\n"\\\n'),
     Case("tests/control.mhx", "2\n7\n6\n720\n-5\n[4, 9]\n9\n4\nnone\n"),
@@ -63,6 +66,68 @@ CASES = [
     error("duplicate_field", "duplicate parameter or field 'a'"),
 ]
 
+WIDE_OUTPUT = """30
+9223372036854775808
+-9223372036854775809
+9223372036854775820
+-9223372036854775809
+9223372036854775808
+-9223372036854775808
+9223372036854775808
+18446744073709551614
+9223372037000250000
+9223372036854775808
+-2
+0
+9223372036854775806
+9223372036854775808
+9223372036854775808
+99999999999999999999999999
+9223372036854775812
+"""
+WIDE_PROFILE = (
+    ("add", 4, 1, 3), ("div", 2, 1, 1), ("head", 1, 0, 1),
+    ("local_retry", 1, 0, 1), ("mul", 4, 1, 3), ("neg", 1, 0, 1),
+    ("rem", 2, 2, 0), ("sub", 2, 0, 2), ("wide_literal", 1, 0, 1),
+)
+COMPUTE_ERRORS = [
+    ("compute_index", "index 1 out of bounds for length 1", "f"),
+    ("compute_write_index", ":3:13: runtime error: index -1 out of bounds", "f"),
+    ("compute_negative", ":2:16: runtime error: negative buffer length", "f"),
+    ("compute_zero", "division by zero", "divide"),
+    ("compute_fallthrough", "expected int, got none", "f"),
+    ("compute_fallback_error", "index 9223372036854775808 out of bounds for length 0", "f"),
+]
+COMPUTE_REJECTIONS = [
+    ("compute_array_type", "expected int[] element at index 1, got bool"),
+    ("compute_array_late_change", "expected int[] element at index 0, got bool"),
+    ("compute_external", "cannot access external or undefined variable 'total'"),
+    ("compute_global_write", "cannot access external or undefined variable 'x'"),
+    ("compute_io", "call to 'print' is not allowed"),
+    ("compute_other_task", "call to 'value' is not allowed"),
+    ("compute_param_write", "cannot modify a read-only compute array parameter"),
+    ("compute_bad_result", "must declare an int result"),
+    ("compute_missing_annotation", "must be read-only and annotated"),
+    ("compute_mut", "must be read-only and annotated"),
+    ("compute_local_type", "expected int, got bool"),
+    ("compute_bool_condition", "expected bool, got int"),
+    ("compute_array_alias", "arrays may only be indexed or passed to len"),
+]
+
+
+def compute_cases(engine, native):
+    flags = (f"--engine={engine}", "--profile")
+    yield Case("tests/compute_ok.mhx", "25\n[-6, 8, 3]\n-3\n", flags=flags,
+               profile=(("calculate", 2, 2 if native else 0, 0),))
+    profile = WIDE_PROFILE if native else tuple((name, calls, 0, 0) for name, calls, _, _ in WIDE_PROFILE)
+    yield Case("tests/compute_wide.mhx", WIDE_OUTPUT, flags=flags, profile=profile)
+    for name, diagnostic, func in COMPUTE_ERRORS:
+        fallback = int(native and name == "compute_fallback_error")
+        yield Case(f"tests/{name}.mhx", stderr=diagnostic, code=1, flags=flags,
+                   profile=((func, 1, 0, fallback),))
+    for name, diagnostic in COMPUTE_REJECTIONS:
+        yield Case(f"tests/{name}.mhx", stderr=diagnostic, code=1, flags=flags[:1])
+
 
 def run(case):
     return subprocess.run(
@@ -73,8 +138,18 @@ def run(case):
 
 def check(case):
     result = run(case)
-    diagnostic_ok = case.stderr in result.stderr if case.stderr else not result.stderr
-    if (result.returncode, result.stdout) == (case.code, case.stdout) and diagnostic_ok:
+    profile = []
+    diagnostic = []
+    for line in result.stderr.splitlines():
+        match = re.fullmatch(r"profile (\w+) calls=(\d+) time_ms=\d+\.\d+ native=(\d+) fallback=(\d+)", line)
+        if match:
+            name, *values = match.groups()
+            profile.append((name, *map(int, values)))
+        else:
+            diagnostic.append(line)
+    diagnostic_ok = any(case.stderr in line for line in diagnostic) if case.stderr else not diagnostic
+    if ((result.returncode, result.stdout) == (case.code, case.stdout) and diagnostic_ok
+            and tuple(profile) == case.profile):
         return True
     print(f"FAIL {case.script} {case.flags}: exit {result.returncode}, "
           f"stdout={result.stdout!r}, stderr={result.stderr!r}", file=sys.stderr)
@@ -82,8 +157,22 @@ def check(case):
 
 
 def main():
-    argparse.ArgumentParser(description=__doc__).parse_args()
-    results = [check(case) for case in CASES]
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--require-native", action="store_true")
+    args = parser.parse_args()
+    probe = run(Case("examples/hello.mhx", flags=("--engine=native",)))
+    native = probe.returncode == 0
+    if not native:
+        print(f"Native execution unavailable: {probe.stderr.strip()}", file=sys.stderr)
+        if args.require_native or probe.returncode != 2:
+            return 1
+    cases = [*CASES, *compute_cases("interp", False), *compute_cases("auto", native)]
+    if native:
+        cases.extend(compute_cases("native", True))
+    else:
+        cases.append(Case("examples/hello.mhx", stderr="native backend unavailable", code=2,
+                          flags=("--engine=native",)))
+    results = [check(case) for case in cases]
     print(f"{sum(results)}/{len(results)} black-box cases passed")
     return 0 if all(results) else 1
 

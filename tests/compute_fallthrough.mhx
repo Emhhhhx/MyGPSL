@@ -1,0 +1,2 @@
+compute task f(a: bool) -> int { when a { return 3 } }
+f(false)

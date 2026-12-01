@@ -1,0 +1,25 @@
+compute task calculate(xs: int[], use: bool) -> int {
+    let work = buffer(len(xs), 0)
+    let i: int = 0
+    let sum = 0
+    while i < len(work) {
+        let item = xs[i]
+        when item < 0 {
+            set work[i] = -item
+        } otherwise {
+            set work[i] = item * 2
+        }
+        set sum = sum + work[i]
+        set i = i + 1
+    }
+    when use or xs[999] > 0 {
+        when not (false and xs[999] > 0) {
+            return sum + (-7 / 3) + (7 % -3) + (-7 % 3)
+        }
+    }
+    return 0
+}
+let xs = [-6, 8, 3]
+print(calculate(xs, true))
+print(xs)
+print(calculate([], true))

@@ -1,0 +1,3 @@
+let total = 3
+compute task f() -> int { return total }
+print("unreachable")

@@ -1,0 +1,2 @@
+let x = 0
+compute task f() -> int { set x = 7; return 1 }

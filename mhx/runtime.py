@@ -2,8 +2,10 @@
 
 from dataclasses import dataclass
 import operator
+from time import perf_counter_ns
 
 from . import syntax as s
+from .compute import Compiler
 
 
 @dataclass(eq=False)
@@ -47,6 +49,14 @@ class Returned(Exception):
     def __init__(self, value, site):
         self.value = value
         self.site = site
+
+
+@dataclass
+class Stats:
+    calls: int = 0
+    time_ns: int = 0
+    native: int = 0
+    fallback: int = 0
 
 
 BUILTINS = {
@@ -148,12 +158,15 @@ def check_index(sequence, index, site):
 
 
 class Interpreter:
-    def __init__(self, program, stdin, stdout):
+    def __init__(self, program, stdin, stdout, *, backend=None, profile=False):
         self.stdin = stdin
         self.stdout = stdout
         self.globals = Scope()
         self.functions = {}
         self.records = {}
+        self.backend = backend
+        self.stats = {} if profile else None
+        self.compute = {}
         self.statements = []
         reserved = set(BUILTINS) | set(SCALARS) | {"none", "array"}
         for item in program:
@@ -171,6 +184,8 @@ class Interpreter:
             self.check_parameters(func.params, compute=func.compute)
             self.check_annotation(func.result)
             self.check_block(func.body, in_function=True)
+            if func.compute:
+                self.compute[func.name] = Compiler(func).compile()
         self.check_block(self.statements, in_function=False)
 
     def check_annotation(self, annotation, compute=False):
@@ -331,15 +346,40 @@ class Interpreter:
                 raise s.Error(arg.site, message)
             if arg.mutable:
                 writable(value, arg.site)
-            check_type(value, param.annotation, arg.site)
+            if param.annotation is None or param.annotation.value != "int[]":
+                check_type(value, param.annotation, arg.site)
             values.append(value)
         if func:
+            # A later argument expression can mutate a previously evaluated array.
+            if func.compute:
+                for param, arg, value in zip(params, node.args, values):
+                    if param.annotation.value == "int[]":
+                        check_type(value, param.annotation, arg.site)
             return self.invoke(func, values, node.site)
         if record:
             return Ref(RecordValue(record, dict(zip((field.name for field in params), values))))
         return self.builtin(node.name, values, node.site)
 
     def invoke(self, func, values, site):
+        stats = self.stats.setdefault(func.name, Stats()) if self.stats is not None else None
+        if stats is not None:
+            stats.calls += 1
+            start = perf_counter_ns()
+        try:
+            if func.compute and self.backend is not None:
+                result = self.backend.run(self.compute[func.name], values, site)
+                if result is not None:
+                    if stats is not None:
+                        stats.native += 1
+                    return result
+                if stats is not None:
+                    stats.fallback += 1
+            return self.invoke_tree(func, values, site)
+        finally:
+            if stats is not None:
+                stats.time_ns += perf_counter_ns() - start
+
+    def invoke_tree(self, func, values, site):
         local = Scope(self.globals)
         for param, value in zip(func.params, values):
             local.declare(param, value if param.mutable else readonly(value))
@@ -351,6 +391,13 @@ class Interpreter:
             return returned.value
         check_type(None, func.result, site)
         return None
+
+    def report_profile(self, out):
+        if self.stats is None:
+            return
+        for name, stats in sorted(self.stats.items()):
+            print(f"profile {name} calls={stats.calls} time_ms={stats.time_ns / 1_000_000:.3f} "
+                  f"native={stats.native} fallback={stats.fallback}", file=out)
 
     def builtin(self, name, values, site):
         match name:

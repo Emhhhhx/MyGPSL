@@ -1,0 +1,1 @@
+compute task f(a: int[]) -> int { set a[0] = 1; return 1 }

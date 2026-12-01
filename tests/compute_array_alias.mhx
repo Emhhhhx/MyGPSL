@@ -1,0 +1,1 @@
+compute task f(xs: int[]) -> int { let alias = xs; return 1 }

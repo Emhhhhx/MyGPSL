@@ -1,0 +1,2 @@
+compute task f(xs: int[]) -> int { return xs[1] }
+print(f([0]))

@@ -1,0 +1,2 @@
+task value() -> int { return 1 }
+compute task f() -> int { return value() }
