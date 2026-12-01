@@ -1,29 +1,42 @@
 ---
 name: mhx
-description: Write, run, or debug MHX v0.1 scripts in the LanguageMHX repository, including terminal programs and compute tasks. Use for .mhx source files and MHX runtime diagnostics.
+description: 编写、运行和调试 MHX v0.3 程序，处理严格类型、只读权限和 compute task 的 C++ 执行路径。
 ---
 
-# MHX
+# 使用 MHX v0.3
 
-从仓库根目录执行命令。阅读 `docs/language.md` 核对边界语义，参考 `docs/developer-guide.md` 的程序与调试命令。
+写脚本前查看 [语言规范](../../docs/language-v0.3.md)。在仓库根目录执行 `python -m mhx <file.mhx>`。
 
-## 编写脚本
+| 操作 | 写法 |
+| --- | --- |
+| 声明与更新 | `let` 深度只读，`var` 可重绑和修改可写对象。用 `=`、`+=`、`-=` 更新。 |
+| 结构与流程 | `record Player { name: str, hp: int }`。函数、循环、条件分支用 `do … end`，分支可以有 `elif` 与 `else`。 |
+| 遍历 | `for x in range(start, end) do … end`，上界不含在内。迭代变量为 `let`。 |
+| 返回 | 省略返回类型等同于 `-> none`。具体类型需要覆盖所有可达的退出路径。裸 `return` 与表达式用换行或分号隔开。 |
+| 权限 | 形参和实参均写 `mut` 才可经该参数修改对象。非 `mut` 参数和 `let` 的嵌套访问保持只读。用 `clone()` 取得独立可修改副本。 |
+| 数组 | `var xs: int[] = []` 从空数组开始定型。用 `push(mut xs, 1)` 或 `xs[0] = 2` 写入。 |
+| 运算 | `//` 向零截断，`%` 与被除数同号。严格使用布尔值。优先级依次为比较、`not`、`and`、`or`。 |
+| 输入输出 | `read()` 返回文本，输入结束返回空串。用 `int()` 和 `str()` 显式转换，`print()` 换行。 |
+| 计算 | `compute task` 显式标注参数、返回类型。允许数组、整数和布尔运算，纯内置调用限于 `len`、`range`、`buffer`。计算返回的数组按值交付。 |
 
-- 用 UTF-8 保存 `.mhx`，语句以换行或分号分隔，分支和循环使用花括号。
-- `let x = value` 声明并初始化。用 `set x = value` 或 `set items[i] = value` 更新。
-- `when`、`while`、`not`、`and`、`or` 要求实际求值的条件为布尔值。用 `len(items) > 0` 判断数组非空。
-- `task name(args) -> type { … }` 定义函数。需要改动参数对象时同时写 `task edit(mut xs)` 和 `edit(mut items)`。只读来源的别名仍是只读。
-- 用 `record Point { x: int, y: int }` 声明固定字段，以 `Point(1, 2)` 构造。需要存放数组的状态可把数组作为独立参数传递。普通字段注解支持 `int`、`bool`、`str` 和已声明的记录。
-- `read()` 每次取一行，EOF 报错。两种整数运算 `/` 和 `%` 分别采用向下取整商和配套余数。用 `text(value)` 将值转换为显示文本。
+```mhx
+record Counter { value: int }
 
-## 验证脚本
+task tick(mut counter: Counter) do
+    counter.value += 1
+end
 
-```powershell
-python -m mhx examples/hello.mhx
-'Ada' | python -m mhx examples/player.mhx
-python tools/test.py
+var counter = Counter(0)
+for i in range(2) do
+    tick(mut counter)
+end
+print(str(counter.value))
 ```
 
-交互脚本保存可重放的输入，并核对输出和退出码。遇到错误时，先看 stderr 中的文件、行和列，再缩小输入。用 `print` 检查关键状态。
+## 排错
 
-数值循环可用 `compute task name(n: int) -> int { … }`。参数类型限于 `int`、`bool`、`int[]`。用 `let scratch = buffer(size, 0)` 建立本地可写数组。把 I/O 和全局状态放在普通脚本代码中。运行 `python tools/build_native.py`，再以 `--engine=native --profile` 验证 C++ 命中。用 `--engine=interp` 核对同一输入，溢出时两条路径都应得到精确整数结果。
+1. 从诊断中的文件、行、列定位表达式，修复后用相同输入重跑。
+2. `E_IMMUTABLE_VAR` 检查 `let` 或迭代变量，`E_READONLY_PARAM` 检查形参。若绑定可写但持有只读视图，`E_READONLY_VIEW` 表明修改前需要合适的可写入口或 `clone()`。
+3. `E_MUT_MISMATCH` 对照签名和调用处，`E_RETURN_TYPE` 检查 `none` 契约，`E_MISSING_RETURN` 检查分支是否可能落到 `end`。
+4. `E_TYPE_MISMATCH` 检查直接字面量，`E_RUNTIME_TYPE` 检查动态值在接口处的类型，`E_ARRAY_ELEM_TYPE` 检查写入元素，`E_STRICT_BOOL` 检查条件和逻辑运算。
+5. `E_COMPUTE_IMPURE` 检查外部访问、返回类型、调用目标和参数写入。通过 `python -m mhx --engine=native --profile <file.mhx>` 确认是否原生执行或重算。用 `python tools/test.py --require-native` 回归两条路径。

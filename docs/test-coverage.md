@@ -1,18 +1,16 @@
-# CLI 黑盒测试覆盖
+# MHX v0.3 黑盒覆盖索引
 
-`python tools/test.py` 通过 `python -m mhx` 启动各个脚本，核对进程退出码、完整 stdout 和关键 stderr。预期有分析输出时，也检查脚本函数的调用、命中和回退次数。`--require-native` 将 DLL 缺失视为失败。
+一键入口为 `python tools/test.py`。在有工具链的环境加 `--require-native`，同时验证通用、自动和原生模式。测试经 `python -m mhx` 运行，核对退出状态、完整标准输出、错误类别及错误码、源文件位置和指定探针的执行计数。
 
-| 规范范围 | 用例 |
+| 行为 | 代表夹具 |
 | --- | --- |
-| 词法、字符、转义、注释、括号内换行和语句分隔 | `basics`、`unknown_escape`、`no_separator` |
-| EOF、空脚本、末行无换行、Unicode、空输入行与输入末行 | `eof_syntax`、`eof_input`、`empty`、`no_final_newline`、`examples/player.mhx` |
-| 任意精度、运算优先级、异类型相等、负商负余数、除零 | `basics`、`divide_zero` |
-| 控制流、短路、布尔条件、块作用域、遮蔽、重复声明 | `basics`、`control`、`when_type`、`while_type`、`not_type`、`and_type`、`or_type`、`scope`、`duplicate_binding` |
-| 前向调用、递归、实参从左到右、返回和调用诊断 | `control`、`arg_type`、`result_type`、`missing_result`、`outside_return`、`unknown_callable` |
-| 数组、索引、字符串索引不可写、赋值目标 | `basics`、`control`、`records`、`index_negative`、`index_end`、`index_bool`、`string_write`、`pop_empty`、`invalid_target` |
-| 记录构造及写入、变量注解、构造参数和字段声明错误 | `records`、`annotated_bool`、`annotated_update`、`field_type`、`constructor_type`、`duplicate_field` |
-| 对象权限经字段、索引、别名、转传、返回、容器及内置方法传播 | `missing_mut`、`unexpected_mut`、`readonly_*`、`records`、`examples/player.mhx` |
-| 计算子集、禁止全局访问与副作用、普通参数与数组类型检查 | `compute_external`、`compute_global_write`、`compute_io`、`compute_other_task`、`compute_param_write`、`compute_bad_result`、`compute_missing_annotation`、`compute_mut`、`compute_local_type`、`compute_bool_condition`、`compute_array_alias`、`compute_array_type`、`compute_array_late_change` |
-| 两条路径的输出一致、C++ 实际命中、本地缓冲区、溢出精确回退 | `compute_ok`、`compute_wide` |
-| 普通执行错误、越界、除零、负缓冲区长度和回退后的真实错误 | `compute_index`、`compute_write_index`、`compute_negative`、`compute_zero`、`compute_fallthrough`、`compute_fallback_error` |
-| 推箱子选关、无效输入、撞墙、行走与推箱撤销、重开、通关切换 | `sokoban-demo.in`、`sokoban-demo.out` |
+| 分隔符、多行定界符、表达式、字符串、EOF | `basics`、`contracts`、`empty`、`eof_input`、`eof_syntax`、`no_final_newline`、`no_separator`、`unknown_escape` |
+| 比较和严格布尔、短路、取反优先级 | `contracts`、`native_bool_result`、`chain_comparison`、`invalid_equality`、`and_type`、`or_type`、`not_type`、`when_type`、`while_dynamic_type` |
+| 块级作用域、控制流、返回及 `none` | `control`、`contracts`、`scope`、`global_var`、`outside_return`、`break_outside`、`continue_outside`、`return_*`、`missing_result`、`none_*` |
+| 动态与定型边界、严格整数下标、复合赋值 | `annotated_*`、`arg_type`、`constructor_type`、`field_type`、`result_type`、`index_*`、`array_element_type`、`contracts` |
+| 深度只读、`mut`、克隆和别名 | `readonly_*`、`let_*`、`for_immutable`、`missing_mut`、`unexpected_mut`、`records`、`contracts` |
+| 计算门禁、数组输入边界与求值顺序 | `compute_alias_write`、`compute_alias_reset`、`compute_mut`、`compute_param_write`、`compute_io`、`compute_array_late_change`、`compute_native_order` |
+| 溢出、除零、数组越界、普通错误定位 | `compute_wide`、`compute_fallback_error`、`compute_index`、`compute_write_index`、`compute_nested_error`、`compute_zero`、`compute_negative` |
+| 独立定型数组返回、空数组、互调、完整回退、多次调用 | `arrays_return`、`array_result_type` |
+| 原生不可用时的公开 CLI 行为 | 用不存在的 `CXX` 运行夹具，检查自动模式仍有输出，强制原生返回 2 |
+| 推箱子全程交互与课程行数 | `sokoban-demo.in`、`sokoban-demo.out`、`apps/sokoban/main.mhx` |

@@ -1,62 +1,40 @@
-# 用 MHX 编程
+# MHX v0.3 开发指南
 
-在仓库根目录运行以下命令。Python 3.12 已包含通用解释器所需的全部库。
+语言行为由 [v0.3 规范](language-v0.3.md) 定义。仓库根目录下使用 `python -m mhx [--engine=auto|interp|native] [--profile] <file.mhx>`。MHX 文件及标准输入输出使用 UTF-8。
 
-```powershell
-python -m mhx examples/hello.mhx
-'小明' | python -m mhx examples/player.mhx
-python tools/test.py
-```
+## 从源码到执行
 
-## 编写一个小程序
+| 模块 | 职责 |
+| --- | --- |
+| `mhx/syntax.py` | 保留行列的词法分析和递归下降。比较、`not`、`and`、`or` 分属不同解析层。 |
+| `mhx/checker.py` | 解析作用域、校验权限、检查返回与循环控制。为计算函数检查类型、借入数组的别名写入和可调用目标。 |
+| `mhx/runtime.py` | 以任意精度整数执行 AST。数组存储携带元素类型，`ReadOnlyView` 在读取嵌套对象时延伸。复合赋值先确定地址，再求右值。 |
+| `mhx/jit_cpp.py` | 生成入口及其依赖的计算函数源码，构建和缓存动态库，由 `ctypes` 编组参数和结果。 |
+| `native/jit_runtime.hpp` | 提供有符号 64 位算术、数组存储、状态码和 C ABI 缓冲区释放函数。 |
 
-用 UTF-8 保存 `demo.mhx`。下面读一行，构造记录，用可变参数更新记录，再用默认只读参数产生显示文本。
+静态错误在执行顶层语句之前报告。错误格式为 `[StaticError] file:line:col (CODE) message` 或 `[RuntimeError] file:line:col (CODE) message`，退出码为 1。原生工具链不可用且指定了 `--engine=native` 时退出码为 2。
 
-```mhx
-record Counter { label: str, value: int }
+数组字面量默认为动态数组。显式数组契约接受元素全部匹配的动态数组，包括空字面量。普通绑定、字段、参数与返回边界定型时保留同一存储及现有只读属性。计算函数将需要定型的动态实参复制为定型输入，以保持纯计算边界。实参从左到右求值，再检查当前数组内容。普通代码借同一存储的另一可写引用更新元素时，从只读视图可观察到该更新。
 
-task advance(mut counter: Counter) {
-    set counter.value = counter.value + 1
-}
-
-task report(counter: Counter) -> str {
-    return counter.label + "=" + text(counter.value)
-}
-
-let counter = Counter(read(), 0)
-while counter.value < 2 {
-    advance(mut counter)
-}
-when not (counter.value == 0) {
-    print(report(counter))
-}
-```
-
-执行 `'计数' | python -m mhx demo.mhx`，应输出 `计数=2`。如果改为 `advance(counter)`，诊断会定位到调用中的实参。每行一句，也可用分号分隔。同一个块内使用 `let` 声明新绑定，再用 `set` 更新。数组可混合存放不同类型，从 0 开始索引，`len` 返回长度，`push(mut list, value)` 和 `pop(mut list)` 改变数组。
-
-## 选择执行路径
+## 调试 C++ 与回退
 
 ```powershell
-python tools/build_native.py
-python -m mhx --engine=interp benchmarks/sieve.mhx
-python -m mhx --engine=native --profile benchmarks/sieve.mhx
+python -m mhx --engine=interp tests/arrays_return.mhx
+python -m mhx --engine=native --profile tests/arrays_return.mhx
 python tools/test.py --require-native
 ```
 
-筛法脚本等待一行非负十进制输入，例如输入 `1000` 后应显示 `168`。默认是 `auto`。性能分析写到标准错误，`native` 是 C++ 成功调用次数，`fallback` 是从函数入口精确重算的次数。只有 `compute task` 会进入 C++。函数参数可用 `int`、`bool`、`int[]`，返回类型是 `int`。可用 `buffer(size, fill)` 创建可写的局部整数数组。
+共享库缓存键包含转译入口及依赖的源码、ABI 支撑代码、编译选项、平台与编译器标识。Windows 使用 `-std=c++17 -O3 -shared -static-libgcc -static-libstdc++`，Linux 使用 `-std=c++17 -O3 -shared -fPIC`。macOS 构建选项使用 `-dynamiclib -fPIC`。可用 `CXX` 指定兼容的编译器可执行文件。
 
-## 定位常见错误
+调用剖析中，`native` 统计成功的原生入口，`fallback` 统计整数范围导致的入口重算。原生函数之间的调用在同一动态库内执行。内部计算溢出时重算最外层入口，普通运行错误保留抛出点。计算数组返回为独立定型值。宿主复制对应的缓冲区，并在成功或失败时调用该库的释放函数。空数组无需分配结果缓冲区。
 
-| 诊断 | 检查 |
-| --- | --- |
-| `expected statement separator` | 同一行的相邻语句之间加分号。检查上一个括号是否闭合。 |
-| `expected bool` | 用 `when len(items) > 0` 这样的比较。 |
-| `argument requires mut` | 函数声明和调用都标记 `mut`。 |
-| `cannot modify a read-only object` | 追踪对象从哪个参数、字段、索引或返回值取得。 |
-| `index … out of bounds` | 检查下标是否满足 `0 <= i and i < len(items)`。 |
-| `end of input` | 为脚本的每个 `read()` 提供一行输入。 |
-| `native backend unavailable` | 先运行构建命令，再用 `--engine=native --profile` 确认路径。 |
+当默认 Windows 沙箱不能启动本机编译器时，可以使用可正常启动该编译器的终端生成缓存，然后在默认终端重跑验证。只验证通用路径时可显式指定 `--engine=interp`。
 
-先读错误输出的行列，再用小输入复现。需要排查计算函数时，用相同脚本和输入对比两种 `--engine`。v0.1 脚本以单个入口文件运行，完整语法见 [语言规范](language.md)。
+## 从 CLI 回放推箱子
 
-终端程序可以用输入文件复现操作。推箱子的记录仅存放有类型注解的字段，箱子和历史数组以独立参数传给规则函数。渲染读取这些数组，移动与撤销才通过 `mut` 修改它们。
+```powershell
+Get-Content -Encoding UTF8 tests/sokoban-demo.in | python -m mhx apps/sokoban/main.mhx
+python tools/test.py
+```
+
+应用的地形与箱子分层保存，撤销栈的元素类型是 `Move`，关卡布局由顶层 `let` 提供。游戏接收到空输入行时退出，因为 `read()` 在输入结束时同样返回空串。完整回放逐行比较标准输出。

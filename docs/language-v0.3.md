@@ -5,7 +5,7 @@
 
 ---
 
-本文定义 v0.3。当前仓库中的 v0.1 实现参见 [v0.1 语言规范](language.md)。
+本文定义仓库当前实现的 MHX v0.3。
 
 ## 一、三层架构定位
 
@@ -389,7 +389,7 @@ assert(wide[0] == 9223372036854775808, "expected an exact array result after ove
 
 ## 十、课程作业落地与交付计划
 
-1.  **解释器核心（任务 1）**：采用 Python 实现词法分析（`lexer.py`，含括号内换行忽略与行列追踪）、递归下降解析器（`parser.py`）、静态预检器（`checker.py`）、AST 解释器（`vm.py`，含 `ReadOnlyView` 与 `TypedArray`）及 C++ 动态库转译桥接（`jit_cpp.py`）。
-2.  **黑盒测试集（任务 2）**：划分 `tests/pass/*.mhx`（利用 `assert` 覆盖全部语法、深只读、定型数组、`none`/`return`、筛法加速与 64 位溢出回退）与 `tests/fail/*.mhx`（校验静态与运行时错误码），由单个命令 `python3 run_tests.py` 一键执行并汇总报告。
-3.  **性能对比基准（任务 3）**：以百万级埃氏筛、矩阵乘法等计算脚本对比 MHX 普通 `task`、`compute task`（C++ 快路径）与等价 CPython 脚本耗时，并附大数阶乘/斐波那契用例验证溢出无损回退。
-4.  **Agent 指南与 200+ 行应用（任务 4 & 5）**：基于本文档提炼 `SKILL.md`（语法速查、与 Python 的关键差异避坑表、错误码对照），驱动编程 Agent 构建 250~350 行完整应用（如带 `compute task` AI 搜索的命令行棋类或回合制策略游戏），利用结构化错误输出实现自动调试闭环。
+1.  **解释器核心（任务 1）**：`mhx/syntax.py` 包含词法分析与递归下降解析，`mhx/checker.py` 做静态预检，`mhx/runtime.py` 解释 AST，`mhx/jit_cpp.py` 转译并加载动态库。
+2.  **黑盒测试集（任务 2）**：`python tools/test.py` 通过公开 CLI 运行 `tests/*.mhx`，核对输出、错误码与退出状态。加入 `--require-native` 要求实际覆盖 C++ 路径。
+3.  **性能对比基准（任务 3）**：`python tools/benchmark.py` 核对等价筛法的结果并为纯 Python、MHX 通用与 MHX C++ 模式计时。
+4.  **Agent 指南与 200+ 行应用（任务 4 & 5）**：`skills/mhx/SKILL.md` 提供语言速查与排错方法，`apps/sokoban/main.mhx` 是可运行并回放验证的终端推箱子应用。
