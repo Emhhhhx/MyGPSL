@@ -1,0 +1,409 @@
+"""Pre-execution name, permission, control-flow and compute type checking."""
+
+from dataclasses import dataclass
+
+from . import syntax as s
+
+
+BUILTINS = {
+    "print": ((False,),), "read": ((),), "len": ((False,),),
+    "buffer": ((False, False),), "range": ((False,), (False, False)),
+    "push": ((True, False),), "pop": ((True,),), "clone": ((False,),),
+    "str": ((False,),), "int": ((False,),), "assert": ((False, False),),
+    "clock_ms": ((),), "rand": ((False, False),),
+}
+BUILTIN_RESULTS = {
+    "print": "none", "read": "str", "len": "int", "range": "<range>",
+    "push": "none", "str": "str", "int": "int", "assert": "none",
+    "clock_ms": "int", "rand": "int",
+}
+COMPUTE_TYPES = {"int", "bool", "int[]", "bool[]"}
+COMPUTE_BUILTINS = {"len", "range", "buffer"}
+SCALARS = {int: "int", bool: "bool", str: "str", type(None): "none"}
+
+
+def fail(site, code, message):
+    raise s.Error(site, code, message, static=True)
+
+
+def type_of(annotation):
+    return annotation.value if annotation else None
+
+
+def result_of(function):
+    return type_of(function.result) or "none"
+
+
+def is_array(typ):
+    return typ is not None and typ.endswith("[]")
+
+
+@dataclass
+class Symbol:
+    key: int
+    type: str | None
+    permission: str | None
+    global_binding: bool = False
+
+
+class Scope:
+    def __init__(self, parent=None):
+        self.parent = parent
+        self.names = {}
+
+    def find(self, name):
+        scope = self
+        while scope is not None:
+            if name in scope.names:
+                return scope.names[name]
+            scope = scope.parent
+        return None
+
+
+class Checker:
+    def __init__(self, program):
+        self.tasks = {}
+        self.records = {}
+        self.fields = {}
+        self.statements = []
+        self.types = {}
+        self.compute_arrays = {}
+        self.symbols = {}
+        self.next_key = 0
+        self.scope = self.globals = Scope()
+        self.function = None
+        self.loop_depth = 0
+        names = set(BUILTINS) | {"bool", "any"}
+        for item in program:
+            if isinstance(item, (s.Record, s.Function)):
+                if item.name in names:
+                    fail(item.site, "E_REDECLARED", f"duplicate or reserved name {item.name!r}")
+                names.add(item.name)
+                declarations = self.records if isinstance(item, s.Record) else self.tasks
+                declarations[item.name] = item
+            else:
+                self.statements.append(item)
+        for record in self.records.values():
+            self.signature(record.fields)
+            self.fields[record.name] = {field.name: type_of(field.annotation) for field in record.fields}
+        for task in self.tasks.values():
+            self.function = task
+            if self.compute and (not task.result or result_of(task) not in COMPUTE_TYPES | {"none"}):
+                self.impure(task.site, "compute tasks require an explicit supported result type")
+            self.annotation(task.result, allow_none=True)
+            self.signature(task.params)
+        self.function = None
+        self.sequence(self.statements)
+        for task in self.tasks.values():
+            self.function = task
+            self.scope = Scope(self.globals)
+            for param in task.params:
+                self.declare(param, type_of(param.annotation), None if param.mutable else "E_READONLY_PARAM")
+            exits = self.sequence(task.body)
+            if result_of(task) != "none" and "next" in exits:
+                fail(task.site, "E_MISSING_RETURN", f"task {task.name!r} may reach end without returning")
+        self.function = None
+
+    @property
+    def compute(self):
+        return self.function is not None and self.function.compute
+
+    def impure(self, site, message):
+        fail(site, "E_COMPUTE_IMPURE", message)
+
+    def annotation(self, token, *, allow_none=False):
+        if token is None:
+            return
+        name = token.value
+        base = name.removesuffix("[]")
+        if (base in {"int", "str", "bool"} or base in self.records
+                or name == "any[]" or (allow_none and name == "none")):
+            return
+        fail(token.site, "E_UNDECLARED", f"unknown or invalid type {name!r}")
+
+    def signature(self, params):
+        names = set()
+        for param in params:
+            if param.name in names:
+                fail(param.site, "E_REDECLARED", f"duplicate parameter or field {param.name!r}")
+            names.add(param.name)
+            if self.compute and (param.mutable or type_of(param.annotation) not in COMPUTE_TYPES):
+                self.impure(param.site, "compute parameters must be non-mut and explicitly typed")
+            self.annotation(param.annotation)
+
+    def declare(self, node, typ, permission):
+        if node.name in self.scope.names:
+            fail(node.site, "E_REDECLARED", f"duplicate binding {node.name!r}")
+        symbol = Symbol(self.next_key, typ, permission, self.scope is self.globals)
+        self.next_key += 1
+        self.scope.names[node.name] = self.symbols[node] = symbol
+
+    def resolve(self, node):
+        symbol = self.scope.find(node.name)
+        if symbol is None:
+            if self.compute:
+                self.impure(node.site, f"external or unknown variable {node.name!r}")
+            fail(node.site, "E_UNDECLARED", f"unknown variable {node.name!r}")
+        if symbol.global_binding and self.function:
+            if self.compute:
+                self.impure(node.site, f"cannot access external variable {node.name!r}")
+            if symbol.permission is None:
+                fail(node.site, "E_GLOBAL_VAR", f"task cannot access top-level var {node.name!r}")
+        self.symbols[node] = symbol
+        return symbol
+
+    def writing(self, node):
+        root = s.root_name(node)
+        if root is None:
+            return
+        symbol = self.resolve(root)
+        if symbol.permission:
+            if self.compute and symbol.permission == "E_READONLY_PARAM":
+                self.impure(root.site, f"cannot modify compute parameter {root.name!r}")
+            fail(root.site, symbol.permission, f"cannot write through read-only binding {root.name!r}")
+
+    def sequence(self, body):
+        exits = {"next"}
+        for statement in body:
+            following = self.statement(statement)
+            if "next" in exits:
+                exits = (exits - {"next"}) | following
+        return exits
+
+    def block(self, body, iteration=None, typ=None):
+        previous = self.scope
+        self.scope = Scope(previous)
+        if iteration is not None:
+            self.declare(iteration, typ, "E_IMMUTABLE_VAR")
+        result = self.sequence(body)
+        self.scope = previous
+        return result
+
+    def condition(self, node):
+        typ = self.expression(node)
+        if self.compute:
+            self.require(node, typ, "bool")
+        elif isinstance(node, s.Literal) and typ != "bool":
+            fail(node.site, "E_TYPE_MISMATCH", "condition must be bool")
+
+    def require(self, node, actual, expected):
+        if actual != expected:
+            self.impure(node.site, f"expected {expected}, got {actual or 'unknown type'}")
+
+    def statement(self, node):
+        match node:
+            case s.Declaration():
+                annotation = type_of(node.annotation)
+                if self.compute and annotation and annotation not in COMPUTE_TYPES:
+                    self.impure(node.site, "unsupported compute local type")
+                self.annotation(node.annotation)
+                actual = self.expression(node.value, annotation)
+                if self.compute:
+                    if actual not in COMPUTE_TYPES:
+                        self.impure(node.value.site, "unsupported or ambiguous compute local type")
+                    if annotation:
+                        self.require(node.value, actual, annotation)
+                elif annotation and self.literal_conflict(node.value, actual, annotation):
+                    fail(node.value.site, "E_TYPE_MISMATCH", f"expected {annotation}, got {actual}")
+                typ = annotation or (actual if self.compute or not node.mutable else None)
+                self.declare(node, typ, None if node.mutable else "E_IMMUTABLE_VAR")
+            case s.Assign():
+                self.writing(node.target)
+                typ = self.expression(node.target)
+                actual = self.expression(node.value, typ)
+                if self.compute:
+                    self.require(node.value, actual, "int" if node.op != "=" else typ)
+                    if node.op != "=":
+                        self.require(node.target, typ, "int")
+            case s.Expression():
+                self.expression(node.value)
+            case s.When():
+                exits = set()
+                reachable = True
+                for test, body in node.branches:
+                    self.condition(test)
+                    branch = self.block(body)
+                    if reachable and not self.is_bool(test, False):
+                        exits |= branch
+                    if self.is_bool(test, True):
+                        reachable = False
+                otherwise = self.block(node.otherwise) if node.otherwise is not None else {"next"}
+                return exits | otherwise if reachable else exits
+            case s.While() | s.For():
+                if isinstance(node, s.For):
+                    sequence = self.expression(node.sequence, allow_range=True)
+                    if self.compute and not (sequence == "<range>" or sequence in {"int[]", "bool[]"}):
+                        self.impure(node.sequence.site, "compute for expects range or typed array")
+                    item = "int" if sequence == "<range>" else "str" if sequence == "str" else (
+                        sequence[:-2] if is_array(sequence) and sequence != "any[]" else None
+                    )
+                else:
+                    self.condition(node.test)
+                self.loop_depth += 1
+                body = (self.block(node.body, node, item) if isinstance(node, s.For)
+                        else self.block(node.body))
+                self.loop_depth -= 1
+                if isinstance(node, s.While) and self.is_bool(node.test, True):
+                    return (body & {"return"}) | ({"next"} if "break" in body else set())
+                return {"next"} | (body & {"return"})
+            case s.Break() | s.Continue():
+                if not self.loop_depth:
+                    fail(node.site, "E_CONTROL_FLOW", "loop control outside a loop")
+                return {"break" if isinstance(node, s.Break) else "continue"}
+            case s.Return():
+                if self.function is None:
+                    fail(node.site, "E_CONTROL_FLOW", "return outside a task")
+                expected = result_of(self.function)
+                actual = self.expression(node.value, expected) if node.value is not None else "none"
+                if (expected == "none" and actual not in (None, "none")
+                        or expected != "none" and actual == "none"):
+                    fail(node.site, "E_RETURN_TYPE", f"task returning {expected} cannot return {actual}")
+                if self.compute:
+                    self.require(node, actual, expected)
+                return {"return"}
+        return {"next"}
+
+    @staticmethod
+    def is_bool(node, value):
+        return isinstance(node, s.Literal) and node.value is value
+
+    @staticmethod
+    def literal_conflict(node, actual, expected):
+        if isinstance(node, s.Literal):
+            return actual != expected
+        if isinstance(node, s.Array):
+            if not is_array(expected):
+                return True
+            return expected != "any[]" and any(
+                isinstance(item, s.Literal) and SCALARS[type(item.value)] != expected[:-2]
+                for item in node.items
+            )
+        return False
+
+    def expression(self, node, expected=None, *, allow_range=False):
+        typ = self.infer(node, expected)
+        if typ == "<range>" and not allow_range:
+            if self.compute:
+                self.impure(node.site, "range is only available as a for sequence")
+            fail(node.site, "E_TYPE_MISMATCH", "range is only available as a for sequence")
+        self.types[node] = typ
+        return typ
+
+    def infer(self, node, expected):
+        match node:
+            case s.Literal():
+                typ = SCALARS[type(node.value)]
+                if self.compute and typ == "str":
+                    self.impure(node.site, "strings are not allowed in compute tasks")
+                return typ
+            case s.Name():
+                return self.resolve(node).type
+            case s.Array():
+                element = expected[:-2] if is_array(expected) and expected != "any[]" else None
+                items = [self.expression(item) for item in node.items]
+                if self.compute:
+                    if element is None or element not in {"int", "bool"}:
+                        self.impure(node.site, "compute array literals require a typed context")
+                    for item, typ in zip(node.items, items):
+                        self.require(item, typ, element)
+                    self.compute_arrays[node] = element
+                return expected if is_array(expected) else "any[]"
+            case s.Field():
+                if self.compute:
+                    self.impure(node.site, "record fields are not allowed in compute tasks")
+                base = self.expression(node.base)
+                return self.fields.get(base, {}).get(node.name)
+            case s.Index():
+                base = self.expression(node.base)
+                index = self.expression(node.index)
+                if self.compute:
+                    if base not in {"int[]", "bool[]"}:
+                        self.impure(node.site, "compute indexing requires a typed array")
+                    self.require(node.index, index, "int")
+                return base[:-2] if is_array(base) and base != "any[]" else "str" if base == "str" else None
+            case s.Unary():
+                expected = "bool" if node.op == "not" else "int"
+                actual = self.expression(node.value)
+                if self.compute:
+                    self.require(node.value, actual, expected)
+                return expected
+            case s.Binary():
+                left = self.expression(node.left)
+                right = self.expression(node.right)
+                if node.op in ("and", "or"):
+                    if self.compute:
+                        self.require(node.left, left, "bool")
+                        self.require(node.right, right, "bool")
+                    return "bool"
+                if node.op in ("==", "!="):
+                    if self.compute and "none" not in (left, right) and (
+                        left != right or left not in {"int", "bool"}
+                    ):
+                        self.impure(node.site, "equality requires matching scalar types or none")
+                    return "bool"
+                if self.compute:
+                    self.require(node.left, left, "int")
+                    self.require(node.right, right, "int")
+                if node.op in s.COMPARISONS:
+                    return "bool"
+                return left if node.op == "+" and left == right else (
+                    "int" if node.op != "+" else None
+                )
+            case s.Call():
+                return self.call(node)
+
+    def call(self, node):
+        name = node.callee.name if isinstance(node.callee, s.Name) else None
+        params = None
+        if name in self.tasks:
+            target = self.tasks[name]
+            params = target.params
+            result = result_of(target)
+            if self.compute and not target.compute:
+                self.impure(node.site, f"cannot call ordinary task {name!r}")
+        elif name in self.records:
+            params = self.records[name].fields
+            result = name
+            if self.compute:
+                self.impure(node.site, "record construction is not allowed in compute tasks")
+        elif name in BUILTINS:
+            if self.compute and name not in COMPUTE_BUILTINS:
+                self.impure(node.site, f"cannot call {name!r}")
+            modes = BUILTINS[name]
+            result = BUILTIN_RESULTS.get(name)
+        else:
+            if self.compute:
+                self.impure(node.site, f"unknown or unsupported callable {name!r}")
+            fail(node.site, "E_UNDECLARED", f"unknown callable {name!r}")
+
+        if params is not None:
+            modes = (tuple(param.mutable for param in params),)
+        try:
+            selected = next(mode for mode in modes if len(mode) == len(node.args))
+        except StopIteration:
+            counts = " or ".join(str(len(mode)) for mode in modes)
+            fail(node.site, "E_ARG_COUNT", f"{name} expects {counts} argument(s), got {len(node.args)}")
+        actuals = []
+        for index, (arg, mutable) in enumerate(zip(node.args, selected)):
+            if arg.mutable != mutable:
+                fail(arg.site, "E_MUT_MISMATCH", "argument requires mut" if mutable else "unexpected mut argument")
+            if mutable:
+                self.writing(arg.value)
+            annotation = type_of(params[index].annotation) if params is not None else None
+            actual = self.expression(arg.value, annotation)
+            if self.compute and annotation:
+                self.require(arg.value, actual, annotation)
+            actuals.append(actual)
+
+        if name == "buffer":
+            if self.compute:
+                self.require(node.args[0], actuals[0], "int")
+                if actuals[1] not in {"int", "bool"}:
+                    self.impure(node.args[1].site, "compute buffer initial value must be int or bool")
+            return actuals[1] + "[]" if actuals[1] and actuals[1] != "none" and not is_array(actuals[1]) else None
+        if self.compute and name == "range":
+            for arg, typ in zip(node.args, actuals):
+                self.require(arg, typ, "int")
+        if self.compute and name == "len" and actuals[0] not in {"int[]", "bool[]"}:
+            self.impure(node.args[0].site, "compute len requires a typed array")
+        return result

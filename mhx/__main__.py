@@ -1,12 +1,19 @@
-"""Command-line entry point."""
+"""Public MHX command line."""
 
 import argparse
 from pathlib import Path
 import sys
 
+from .checker import Checker
 from .runtime import Interpreter
-from .native import Backend
-from .syntax import Error, Parser
+from .syntax import Error, Parser, Site
+
+
+def diagnostic(path, error):
+    stage = "StaticError" if error.static else "RuntimeError"
+    message = str(error).replace("\r", "\\r").replace("\n", "\\n")
+    print(f"[{stage}] {path}:{error.site.line}:{error.site.column} ({error.code}) {message}",
+          file=sys.stderr)
 
 
 def main():
@@ -16,29 +23,23 @@ def main():
     parser.add_argument("script", type=Path)
     args = parser.parse_args()
     sys.set_int_max_str_digits(0)
-    sys.stdin.reconfigure(encoding="utf-8")
-    sys.stdout.reconfigure(encoding="utf-8")
-    sys.stderr.reconfigure(encoding="utf-8")
-    backend = None
-    if args.engine != "interp":
-        try:
-            backend = Backend()
-        except (OSError, AttributeError) as exc:
-            if args.engine == "native":
-                print(f"MHX native backend unavailable: {exc}", file=sys.stderr)
-                return 2
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8")
+
     machine = None
     try:
-        with args.script.open(encoding="utf-8") as script:
-            source = script.read()
-        program = Parser(source).program()
-        machine = Interpreter(program, sys.stdin, sys.stdout, backend=backend, profile=args.profile)
+        source = args.script.read_text(encoding="utf-8")
+        checked = Checker(Parser(source).program())
+        if args.engine == "native" and any(task.compute for task in checked.tasks.values()):
+            print("MHX native backend unavailable", file=sys.stderr)
+            return 2
+        machine = Interpreter(checked, sys.stdin, sys.stdout, profile=args.profile)
         machine.run()
-    except Error as exc:
-        print(f"{args.script}:{exc.site.line}:{exc.site.column}: {exc.category}: {exc}", file=sys.stderr)
+    except Error as error:
+        diagnostic(args.script, error)
         return 1
-    except (OSError, UnicodeError, RecursionError, MemoryError) as exc:
-        print(f"{args.script}:1:1: execution error: {exc}", file=sys.stderr)
+    except (OSError, UnicodeError, RecursionError, MemoryError) as error:
+        diagnostic(args.script, Error(Site(1, 1), "E_INVALID_ARG", str(error)))
         return 1
     finally:
         if machine is not None:

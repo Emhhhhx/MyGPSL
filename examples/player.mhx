@@ -1,16 +1,14 @@
-record Player { name: str, hp: int }
-
-task status(player: Player) -> str {
-    return player.name + " HP=" + text(player.hp)
+record Player {
+    name: str
+    hp: int
 }
 
-task heal(mut player: Player, amount: int) {
-    set player.hp = player.hp + amount
-}
+task heal(mut player: Player, amount: int) do
+    player.hp += amount
+end
 
-let name = read()
-let player: Player = Player(name, 50)
-when not (player.hp >= 60) {
+var player = Player(read(), 50)
+when not player.hp >= 60 do
     heal(mut player, 10)
-}
-print(status(player))
+end
+print(player.name + " HP=" + str(player.hp))

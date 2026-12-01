@@ -1,4 +1,4 @@
-"""Source locations, lexical analysis and recursive descent."""
+"""Source locations, the lexer, and the recursive-descent parser."""
 
 from dataclasses import dataclass
 import re
@@ -11,10 +11,11 @@ class Site:
 
 
 class Error(Exception):
-    def __init__(self, site, message, category="runtime error"):
+    def __init__(self, site, code, message, *, static=False):
         super().__init__(message)
         self.site = site
-        self.category = category
+        self.code = code
+        self.static = static
 
 
 @dataclass(frozen=True)
@@ -24,26 +25,40 @@ class Token:
     value: object
 
 
-KEYWORDS = set("let set when otherwise while task return compute record mut "
-               "true false and or not".split())
+KEYWORDS = set("do end when elif else let var for in while break continue record task "
+               "return compute mut true false none and or not".split())
 WORD = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 DIGITS = re.compile(r"[0-9]+")
 ESCAPES = {"n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\"}
+CLOSERS = {"(": ")", "[": "]", "{": "}"}
+COMPARISONS = ("==", "!=", "<", "<=", ">", ">=")
+
+
+def syntax_error(site, message):
+    raise Error(site, "E_SYNTAX", message, static=True)
 
 
 def lex(source):
-    depth = 0
+    delimiters = []
+    separated = False
     lines = source.split("\n")
     for line_no, line in enumerate(lines, 1):
         pos = 0
         while pos < len(line):
             char = line[pos]
             site = Site(line_no, pos + 1)
-            if char in " \t":
+            if char in " \t\r":
                 pos += 1
                 continue
             if char == "#":
                 break
+            if char == ";":
+                pos += 1
+                if not separated:
+                    yield Token(site, "SEP", None)
+                separated = True
+                continue
+            separated = False
             if char == '"':
                 pos += 1
                 chars = []
@@ -54,145 +69,166 @@ def lex(source):
                         if pos == len(line):
                             break
                         if line[pos] not in ESCAPES:
-                            raise Error(Site(line_no, pos + 1), "unknown string escape", "lexical error")
+                            syntax_error(Site(line_no, pos + 1), "unknown string escape")
                         char = ESCAPES[line[pos]]
                     chars.append(char)
                     pos += 1
                 if pos == len(line):
-                    raise Error(site, "unterminated string", "lexical error")
+                    syntax_error(site, "unterminated string")
                 pos += 1
                 yield Token(site, "string", "".join(chars))
                 continue
-            match = WORD.match(line, pos)
-            if match:
+            if match := WORD.match(line, pos):
                 value = match[0]
                 pos = match.end()
                 yield Token(site, value if value in KEYWORDS else "name", value)
                 continue
-            match = DIGITS.match(line, pos)
-            if match:
+            if match := DIGITS.match(line, pos):
                 pos = match.end()
                 yield Token(site, "integer", int(match[0]))
                 continue
             pair = line[pos:pos + 2]
-            if pair in {"->", "==", "!=", "<=", ">="}:
+            if pair in {"->", "==", "!=", "<=", ">=", "+=", "-=", "//"}:
                 pos += 2
                 yield Token(site, pair, pair)
                 continue
-            if char not in "{}()[];:,.=+-*/%<>":
-                raise Error(site, f"unexpected character {char!r}", "lexical error")
-            if char in "([":
-                depth += 1
-            elif char in ")]":
-                depth = max(0, depth - 1)
+            if char not in "{}()[]:,.=+-*%<>":
+                syntax_error(site, f"unexpected character {char!r}")
+            if char in CLOSERS:
+                delimiters.append(CLOSERS[char])
+            elif char in CLOSERS.values():
+                if not delimiters or delimiters.pop() != char:
+                    syntax_error(site, f"unexpected closing delimiter {char!r}")
             pos += 1
             yield Token(site, char, char)
-        if not depth and line_no < len(lines):
-            yield Token(Site(line_no, len(line) + 1), "newline", None)
-    yield Token(Site(line_no, len(line) + 1), "EOF", None)
+        if not delimiters and not separated and line_no < len(lines):
+            yield Token(Site(line_no, len(line) + 1), "SEP", None)
+            separated = True
+    site = Site(line_no, len(line) + 1)
+    if delimiters:
+        syntax_error(site, f"expected {delimiters[-1]!r}, found end of file")
+    yield Token(site, "EOF", None)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class Node:
     site: Site
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class Literal(Node):
     value: object
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class Name(Node):
     name: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class Array(Node):
     items: tuple
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class Index(Node):
     base: Node
     index: Node
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class Field(Node):
     base: Node
     name: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class Unary(Node):
     op: str
     value: Node
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class Binary(Node):
     op: str
     left: Node
     right: Node
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class Argument(Node):
     value: Node
     mutable: bool
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class Call(Node):
-    name: str
+    callee: Node
     args: tuple
 
 
-@dataclass(frozen=True)
-class Let(Node):
+@dataclass(frozen=True, eq=False)
+class Declaration(Node):
     name: str
     annotation: Token | None
     value: Node
+    mutable: bool
 
 
-@dataclass(frozen=True)
-class Set(Node):
+@dataclass(frozen=True, eq=False)
+class Assign(Node):
     target: Node
+    op: str
     value: Node
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class When(Node):
-    test: Node
-    yes: tuple
-    no: tuple
+    branches: tuple
+    otherwise: tuple | None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class While(Node):
     test: Node
     body: tuple
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
+class For(Node):
+    name: str
+    sequence: Node
+    body: tuple
+
+
+@dataclass(frozen=True, eq=False)
+class Break(Node):
+    pass
+
+
+@dataclass(frozen=True, eq=False)
+class Continue(Node):
+    pass
+
+
+@dataclass(frozen=True, eq=False)
 class Return(Node):
     value: Node | None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class Expression(Node):
     value: Node
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class Parameter(Node):
     name: str
     annotation: Token | None
-    mutable: bool = False
+    mutable: bool
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class Function(Node):
     name: str
     params: tuple
@@ -201,10 +237,16 @@ class Function(Node):
     compute: bool
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class Record(Node):
     name: str
     fields: tuple
+
+
+def root_name(node):
+    while isinstance(node, (Index, Field)):
+        node = node.base
+    return node if isinstance(node, Name) else None
 
 
 class Parser:
@@ -217,8 +259,8 @@ class Parser:
         return self.tokens[self.pos]
 
     def take(self, *kinds):
-        if self.current.kind in kinds:
-            token = self.current
+        token = self.current
+        if token.kind in kinds:
             self.pos += 1
             return token
         return None
@@ -229,42 +271,32 @@ class Parser:
             self.fail(f"expected {kind!r}, found {self.current.kind!r}")
         return token
 
-    def fail(self, message, site=None):
-        raise Error(site or self.current.site, message, "syntax error")
+    def fail(self, message):
+        syntax_error(self.current.site, message)
 
-    def skip(self, *kinds):
-        while self.take(*kinds):
-            pass
-
-    def sequence(self, end, item):
+    def sequence(self, item, *ends):
+        self.take("SEP")
         items = []
-        self.skip("newline", ";")
-        while self.current.kind != end:
+        while self.current.kind not in ends:
             if self.current.kind == "EOF":
-                self.expect(end)
+                self.fail(f"expected block terminator {ends[0]!r}, found end of file")
             items.append(item())
-            if self.current.kind != end and not self.take("newline", ";"):
-                self.fail(f"expected statement separator or {end!r}, found {self.current.kind!r}")
-            self.skip("newline", ";")
-        self.expect(end)
+            if self.current.kind not in ends and not self.take("SEP"):
+                self.fail("expected statement separator or block terminator")
         return tuple(items)
 
     def program(self):
-        return self.sequence("EOF", self.top_item)
+        return self.sequence(self.top_item, "EOF")
 
     def top_item(self):
         if token := self.take("record"):
             name = self.expect("name").value
             self.expect("{")
-            self.skip("newline")
-            fields = [self.parameter(field=True)]
-            while self.take(","):
-                self.skip("newline")
-                if self.current.kind == "}":
-                    break
+            fields = []
+            while not self.take("}"):
                 fields.append(self.parameter(field=True))
-            self.skip("newline")
-            self.expect("}")
+                if self.take(",") and self.current.kind == "}":
+                    self.fail("expected field after comma")
             return Record(token.site, name, tuple(fields))
         compute = self.take("compute")
         if compute or self.current.kind == "task":
@@ -273,24 +305,23 @@ class Parser:
             self.expect("(")
             params = self.comma_list(")", self.parameter)
             result = self.annotation() if self.take("->") else None
+            self.expect("do")
             return Function(token.site, name, params, result, self.block(), bool(compute))
         return self.statement()
 
     def annotation(self):
-        token = self.expect("name")
+        token = self.take("name", "none")
+        if token is None:
+            self.fail("expected a type name")
         if self.take("["):
             self.expect("]")
-            return Token(token.site, "name", token.value + "[]")
+            return Token(token.site, "type", token.value + "[]")
         return token
 
     def parameter(self, field=False):
         mutable = not field and bool(self.take("mut"))
         name = self.expect("name")
-        if field:
-            self.expect(":")
-            annotation = self.annotation()
-        else:
-            annotation = self.annotation() if self.take(":") else None
+        annotation = self.annotation() if (self.expect(":") if field else self.take(":")) else None
         return Parameter(name.site, name.value, annotation, mutable)
 
     def comma_list(self, end, parse_item):
@@ -303,36 +334,51 @@ class Parser:
         return tuple(items)
 
     def block(self):
-        self.expect("{")
-        return self.sequence("}", self.statement)
+        body = self.sequence(self.statement, "end")
+        self.expect("end")
+        return body
+
+    def branch(self):
+        test = self.expr()
+        self.expect("do")
+        return test, self.sequence(self.statement, "end", "elif", "else")
 
     def statement(self):
-        if token := self.take("let"):
+        if token := self.take("let", "var"):
             name = self.expect("name").value
             annotation = self.annotation() if self.take(":") else None
             self.expect("=")
-            return Let(token.site, name, annotation, self.expr())
-        if token := self.take("set"):
-            target = self.postfix()
-            if not isinstance(target, (Name, Index, Field)):
-                self.fail("invalid assignment target", target.site)
-            self.expect("=")
-            return Set(token.site, target, self.expr())
+            return Declaration(token.site, name, annotation, self.expr(), token.kind == "var")
         if token := self.take("when"):
-            test = self.expr()
-            yes = self.block()
-            before_newlines = self.pos
-            self.skip("newline")
-            if self.take("otherwise"):
-                return When(token.site, test, yes, self.block())
-            self.pos = before_newlines
-            return When(token.site, test, yes, ())
+            branches = [self.branch()]
+            while self.take("elif"):
+                branches.append(self.branch())
+            otherwise = (self.sequence(self.statement, "end") if self.take("else") else None)
+            self.expect("end")
+            return When(token.site, tuple(branches), otherwise)
         if token := self.take("while"):
-            return While(token.site, self.expr(), self.block())
+            test = self.expr()
+            self.expect("do")
+            return While(token.site, test, self.block())
+        if token := self.take("for"):
+            name = self.expect("name").value
+            self.expect("in")
+            iterable = self.expr()
+            self.expect("do")
+            return For(token.site, name, iterable, self.block())
         if token := self.take("return"):
-            value = None if self.current.kind in {"newline", ";", "}", "EOF"} else self.expr()
-            return Return(token.site, value)
+            stops = {"SEP", "elif", "else", "end", "EOF"}
+            return Return(token.site, None if self.current.kind in stops else self.expr())
+        if token := self.take("break"):
+            return Break(token.site)
+        if token := self.take("continue"):
+            return Continue(token.site)
+        start = self.pos
         value = self.expr()
+        if token := self.take("=", "+=", "-="):
+            if self.tokens[start].kind != "name" or root_name(value) is None:
+                syntax_error(value.site, "invalid assignment target")
+            return Assign(token.site, value, token.kind, self.expr())
         return Expression(value.site, value)
 
     def chain(self, operand, *operators):
@@ -350,20 +396,25 @@ class Parser:
     def negation(self):
         if token := self.take("not"):
             return Unary(token.site, token.kind, self.negation())
-        return self.chain(self.ordering, "==", "!=")
+        return self.comparison()
 
-    def ordering(self):
-        return self.chain(self.sum, "<", "<=", ">", ">=")
+    def comparison(self):
+        left = self.sum()
+        if token := self.take(*COMPARISONS):
+            left = Binary(token.site, token.kind, left, self.sum())
+            if self.current.kind in COMPARISONS:
+                self.fail("chained comparisons are not supported")
+        return left
 
     def sum(self):
         return self.chain(self.product, "+", "-")
 
     def product(self):
-        return self.chain(self.unary, "*", "/", "%")
+        return self.chain(self.unary, "*", "//", "%")
 
     def unary(self):
-        if token := self.take("+", "-"):
-            return Unary(token.site, token.kind, self.unary())
+        if token := self.take("-"):
+            return Unary(token.site, "-", self.unary())
         return self.postfix()
 
     def postfix(self):
@@ -374,22 +425,22 @@ class Parser:
                 self.expect("]")
             elif token := self.take("."):
                 result = Field(token.site, result, self.expect("name").value)
+            elif self.take("("):
+                result = Call(result.site, result, self.comma_list(")", self.argument))
             else:
                 return result
 
     def argument(self):
-        mutable = bool(self.take("mut"))
+        marker = self.take("mut")
         value = self.expr()
-        return Argument(value.site, value, mutable)
+        return Argument(marker.site if marker else value.site, value, bool(marker))
 
     def primary(self):
         if token := self.take("integer", "string"):
             return Literal(token.site, token.value)
-        if token := self.take("true", "false"):
-            return Literal(token.site, token.kind == "true")
+        if token := self.take("true", "false", "none"):
+            return Literal(token.site, {"true": True, "false": False, "none": None}[token.kind])
         if token := self.take("name"):
-            if self.take("("):
-                return Call(token.site, token.value, self.comma_list(")", self.argument))
             return Name(token.site, token.value)
         if self.take("("):
             result = self.expr()
