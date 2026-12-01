@@ -1,0 +1,3 @@
+task get(items) { return items[0] }
+let result = get([[1]])
+push(mut result, 2)

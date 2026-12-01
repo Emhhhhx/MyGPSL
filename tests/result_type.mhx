@@ -1,0 +1,2 @@
+task f() -> int { return false }
+f()

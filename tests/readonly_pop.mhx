@@ -1,0 +1,2 @@
+task pop_item(items) { return pop(mut items) }
+pop_item([1])

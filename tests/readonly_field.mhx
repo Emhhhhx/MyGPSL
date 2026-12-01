@@ -1,0 +1,3 @@
+record Item { n: int }
+task edit(item: Item) { set item.n = 2 }
+edit(Item(1))

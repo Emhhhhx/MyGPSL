@@ -1,0 +1,3 @@
+record Player { hp: int }
+let p = Player(3)
+set p.hp = false

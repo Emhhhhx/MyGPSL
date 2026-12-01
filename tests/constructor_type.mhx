@@ -1,0 +1,2 @@
+record Player { hp: int }
+Player(false)

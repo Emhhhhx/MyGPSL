@@ -1,0 +1,3 @@
+task peek(xs) { return xs[0] }
+let xs = [1]
+peek(mut xs)
