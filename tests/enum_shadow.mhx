@@ -1,0 +1,2 @@
+enum Color { Red }
+task f(Color) do print(Color) end

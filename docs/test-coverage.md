@@ -4,6 +4,11 @@
 
 | 行为 | 代表夹具 |
 | --- | --- |
+| 枚举分隔方式、标注、函数、记录默认值、可写数组、限定显示、`contains` 及 `clone` | `enums`、`examples/game_result.mhx` |
+| 空声明、缺少分隔、重复成员、重名、遮蔽、未知成员及诊断位置 | `enum_empty`、`enum_separator`、`enum_duplicate`、`enum_name_conflict`、`enum_shadow`、`enum_unknown` |
+| 枚举类型契约、定型数组与动态对照 | `enum_mismatch`、`enum_argument`、`enum_return`、`enum_default`、`enum_array`、`enum_dynamic_type`、`enum_dynamic_array` |
+| 成员赋值、`mut`、只读数组及别名 | `enum_write`、`enum_member_mut`、`enum_param_mut`、`enum_readonly`、`enum_alias` |
+| 枚举判等、算术、大小比较、动态错误和计算门禁 | `enum_equality`、`enum_arithmetic`、`enum_order`、`enum_dynamic_op`、`compute_enum`、`compute_enum_array` |
 | `read()` 兼容性、`read_line()` 空行、空白、末行与连续 EOF、参数数量、非空契约、计算门禁 | `examples/read_lines.mhx`、`read_line`、`eof_input`、`read_line_args`、`read_line_nonnull`、`compute_read_line` |
 | 普通代码已知类型的合法构造、返回、字段、数组、运算及动态重绑 | `known_types`、`basics`、`contracts` |
 | 位置、具名、混合与嵌套构造冲突和动态对照 | `constructor_type`、`constructor_named_type`、`constructor_nested_type`、`constructor_dynamic` |
@@ -30,7 +35,9 @@
 | 溢出、除零、数组越界、普通错误定位 | `compute_wide`、`compute_fallback_error`、`compute_index`、`compute_write_index`、`compute_nested_error`、`compute_zero`、`compute_negative` |
 | 独立定型数组返回、空数组、互调、完整回退、多次调用 | `arrays_return`、`array_result_type` |
 | 原生不可用时的公开 CLI 行为 | 用不存在的 `CXX` 运行夹具，检查自动模式仍有输出，强制原生返回 2 |
-| 推箱子全程交互与课程行数 | `sokoban-demo.in`、`sokoban-demo.out`、`apps/sokoban/main.mhx` |
+| 推箱子 `GameResult` 状态转换与三关完整回放 | `sokoban-demo.in`、`sokoban-demo.out`、`apps/sokoban/main.mhx` |
+
+`tests/test_enums.py` 覆盖各类分隔符及位置、前向引用、不可遮蔽名称、冻结标量、数组和记录复制、动态重绑、比较与短路、读写权限、错误码和计算任务隔离。
 
 `tests/test_inspection.py` 逐字节比较导出单元和 JIT 源码，检查互递归依赖、旧缓存键兼容性与缺失信息。用不可加载的占位文件验证 `hit` 只看文件是否存在，并监测输入读取、解释器创建、启动子进程、加载动态库和创建目录等操作。
 

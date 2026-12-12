@@ -25,7 +25,7 @@ class Token:
     value: object
 
 
-KEYWORDS = set("do end when elif else let var for in while break continue record task "
+KEYWORDS = set("do end when elif else let var for in while break continue record enum task "
                "return compute mut true false none and or not".split())
 WORD = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 DIGITS = re.compile(r"[0-9]+")
@@ -245,6 +245,12 @@ class Record(Node):
     fields: tuple
 
 
+@dataclass(frozen=True, eq=False)
+class Enum(Node):
+    name: str
+    members: tuple
+
+
 def root_name(node):
     while isinstance(node, (Index, Field)):
         node = node.base
@@ -291,6 +297,19 @@ class Parser:
         return self.sequence(self.top_item, "EOF")
 
     def top_item(self):
+        if token := self.take("enum"):
+            name = self.expect("name").value
+            self.expect("{")
+            members = [self.expect("name")]
+            while self.current.kind != "}":
+                if self.take(","):
+                    if self.current.kind == "}":
+                        break
+                elif not self.take("SEP") and self.current.site.line == members[-1].site.line:
+                    self.fail("expected comma, semicolon or newline between enum members")
+                members.append(self.expect("name"))
+            self.expect("}")
+            return Enum(token.site, name, tuple(members))
         if token := self.take("record"):
             name = self.expect("name").value
             self.expect("{")

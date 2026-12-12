@@ -8,6 +8,7 @@ MHX 是一门带静态预检的脚本语言。Python 执行通用代码，`compu
 
 ```powershell
 python -m mhx examples/hello.mhx
+python -m mhx examples/game_result.mhx
 '小明' | python -m mhx examples/player.mhx
 'move +3 -4' | python -m mhx examples/commands.mhx
 @('first', '', 'last') | python -m mhx examples/read_lines.mhx
@@ -19,6 +20,19 @@ python -m mhx apps/sokoban/main.mhx
 ```
 
 推箱子使用关卡编号选关，W/A/S/D 移动，U 撤销，R 重开，M 返回菜单，Q 退出。完整三关回放输入和期望输出保存在 [tests/sokoban-demo.in](tests/sokoban-demo.in) 与 [tests/sokoban-demo.out](tests/sokoban-demo.out)。
+
+## 枚举状态
+
+[推箱子](apps/sokoban/main.mhx) 的 `play()` 返回 `GameResult`，`run_game()` 据此处理退出、重开、通关和返回菜单。枚举适合表达这类取值有限的状态。
+
+```mhx
+enum GameResult { Quit, Restart, Won, Menu }
+var history: GameResult[] = []
+push(mut history, GameResult.Won)
+print(history[0])  # GameResult.Won
+```
+
+成员必须带类型名。枚举值只能与同一枚举的成员或 `none` 判等。`str()` 和 `print()` 保留类型名前缀。枚举标量不可修改，普通任务可以用 `mut` 接收枚举数组。枚举只用于普通代码，详见[会话状态示例](examples/game_result.mhx)。
 
 `--check` 只做词法、语法和静态预检，不运行脚本、读取程序输入或编译，优先于统计开关。`--stats` 在正常结束后向 `stderr` 输出按名称排序的计算任务行和总计，区分原生成功、溢出重算、后端不可用、磁盘缓存命中和编译。`stdout` 保留给程序。
 
@@ -45,7 +59,7 @@ end
 var first = slice(p.tags, 0, 1)
 ```
 
-构造时位置参数在前，具名参数顺序不限。显式实参从左到右求值，省略的默认项按声明顺序在文件作用域求值，只能读取已初始化的顶层 `let`。复合默认值独立深拷贝并保留只读权限。显式传入的对象保留引用。
+构造时位置参数在前，具名参数顺序不限。显式实参从左到右求值，省略的默认项按声明顺序在文件作用域求值。默认表达式可引用枚举成员，读取顶层变量时只允许已初始化的 `let`。复合默认值独立深拷贝并保留只读权限。显式传入的对象保留引用。
 
 预检会在执行第一条语句前拒绝已知的构造参数、返回值、定型数组写入和运算类型冲突，也会指出已知记录上不存在的字段。普通代码中，`var p = Player("小明")` 的类型保持动态，`var p: Player = Player("小明")` 则可静态检查 `p.hp` 等字段。`read_line()` 和 `parse_int()` 的结果暂按静态未知处理，写入具体类型前应先判空。
 

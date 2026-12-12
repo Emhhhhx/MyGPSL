@@ -1,0 +1,4 @@
+enum Color { Red }
+var xs: Color[] = [Color.Red]
+var value = 1
+xs[0] = value

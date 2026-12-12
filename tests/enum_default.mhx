@@ -1,0 +1,2 @@
+enum Color { Red }
+record Paint { color: Color = "Red" }

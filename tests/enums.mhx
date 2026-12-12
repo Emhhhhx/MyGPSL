@@ -1,0 +1,44 @@
+enum Color { Red, Green, Blue }
+enum Other { Red, Green, }
+enum Mode { Manual; Auto }
+enum Phase {
+    Start
+    # A blank line or comment does not merge members.
+
+    End
+}
+
+record Paint { color: Color = Color.Red, history: Color[] = [Color.Green] }
+
+task identity(c: Color) -> Color do return c end
+task update(mut values: Color[], c: Color) do
+    values[0] = c
+    push(mut values, Color.Blue)
+end
+
+let red: Color = identity(Color.Red)
+var color: Color = Color.Blue
+color = red
+assert(color == red and color != Color.Green, "same enum")
+assert(none != color and color != none, "none")
+assert(Mode.Manual != Mode.Auto and Phase.Start == Phase.Start, "separators")
+assert(str(Other.Red) == "Other.Red", "qualified display")
+var paint: Paint = Paint()
+var other: Paint = Paint(color: Color.Green)
+update(mut paint.history, Color.Red)
+assert(other.history[0] == Color.Green and len(other.history) == 1, "isolated defaults")
+let frozen = paint
+var copy: Paint = clone(frozen)
+copy.color = Color.Blue
+copy.history[0] = Color.Green
+assert(frozen.color == red and frozen.history[0] == red, "clone")
+let mixed = [1, true, "Red", Other.Red, none, paint, [red]]
+assert(contains(mixed, Other.Red) and not contains(mixed, red), "nominal membership")
+assert(contains(frozen.history, red) and not contains(frozen.history, Other.Red), "typed membership")
+var dynamic = Color.Red
+dynamic = "Red"
+dynamic = Other.Red
+assert(dynamic == Other.Red, "dynamic rebinding")
+print(red)
+print(paint)
+print(copy.history)

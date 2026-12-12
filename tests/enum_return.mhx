@@ -1,0 +1,2 @@
+enum Color { Red }
+task paint() -> Color do return 0 end

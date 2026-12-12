@@ -1,0 +1,4 @@
+enum Color { Red }
+let xs: Color[] = []
+var alias = xs
+push(mut alias, Color.Red)

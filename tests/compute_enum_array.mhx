@@ -1,0 +1,2 @@
+enum Color { Red }
+compute task f(xs: Color[]) -> int do return len(xs) end

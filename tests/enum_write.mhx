@@ -1,0 +1,2 @@
+enum Color { Red, Blue }
+Color.Red = Color.Blue

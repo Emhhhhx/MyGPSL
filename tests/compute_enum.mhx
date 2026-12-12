@@ -1,0 +1,2 @@
+enum Color { Red }
+compute task f() -> bool do return Color.Red != none end

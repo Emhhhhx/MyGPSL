@@ -1,0 +1,4 @@
+enum Color { Red }
+enum Other { Red }
+var xs: Color[] = []
+push(mut xs, Other.Red)

@@ -55,7 +55,7 @@ def main():
     parser.add_argument("--engine", choices=("auto", "interp", "native"), default="auto")
     parser.add_argument("--profile", action="store_true", help="report task timings and native calls")
     parser.add_argument("--check", action="store_true",
-                        help="check syntax, permissions and types only, overriding either inspection mode")
+                        help="check syntax, permissions, types and enum members only, overriding inspection")
     inspect = parser.add_mutually_exclusive_group()
     inspect.add_argument("--emit-cpp", action="store_true",
                          help="show independent C++ units for all compute tasks without compiling or running")

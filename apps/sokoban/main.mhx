@@ -1,4 +1,11 @@
 # 终端推箱子。地形、箱子和玩家采用独立的状态层。
+enum GameResult {
+    Quit,
+    Restart,
+    Won,
+    Menu
+}
+
 record Point { x: int, y: int }
 record Level { name: str, width: int, height: int, terrain: str, goal_count: int }
 record State { player: Point, steps: int }
@@ -182,10 +189,10 @@ task help() do
     print("每次输入一个字符并按回车，输入 ? 可重看帮助。")
 end
 
-task play(number: int, definition) -> str do
+task play(number: int, definition) -> GameResult do
     var loaded = load_level(definition[0], definition[1])
     when len(loaded) == 0 do
-        return "menu"
+        return GameResult.Menu
     end
     let level: Level = loaded[0]
     var state: State = loaded[1]
@@ -199,13 +206,13 @@ task play(number: int, definition) -> str do
         redraw = false
         when goals_filled(level, boxes) == level.goal_count do
             print("通关，用了 " + str(state.steps) + " 步。")
-            return "won"
+            return GameResult.Won
         end
         print("输入操作")
         let key = read()
-        when key == "" or key == "q" or key == "Q" do return "quit" end
-        when key == "m" or key == "M" do return "menu" end
-        when key == "r" or key == "R" do return "restart" end
+        when key == "" or key == "q" or key == "Q" do return GameResult.Quit end
+        when key == "m" or key == "M" do return GameResult.Menu end
+        when key == "r" or key == "R" do return GameResult.Restart end
         when key == "?" do
             help()
         else
@@ -258,14 +265,14 @@ task run_game(levels) do
     help()
     var index = choose(levels)
     while index >= 0 do
-        let result = play(index + 1, levels[index])
-        when result == "quit" do
+        let result: GameResult = play(index + 1, levels[index])
+        when result == GameResult.Quit do
             index = -1
         else
-            when result == "restart" do
+            when result == GameResult.Restart do
                 print("已重开本关。")
             else
-                when result == "won" do
+                when result == GameResult.Won do
                     index += 1
                     when index == len(levels) do
                         print("全部关卡已通关。")
@@ -273,7 +280,7 @@ task run_game(levels) do
                     else
                         print("进入下一关。")
                     end
-                else
+                elif result == GameResult.Menu do
                     index = choose(levels)
                 end
             end

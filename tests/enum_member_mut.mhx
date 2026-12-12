@@ -1,0 +1,3 @@
+enum Color { Red }
+task f(mut x) do return end
+f(mut Color.Red)

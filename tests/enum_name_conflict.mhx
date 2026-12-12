@@ -1,0 +1,2 @@
+record Color { value: int }
+enum Color { Red }

@@ -1,0 +1,18 @@
+enum GameResult { Quit, Restart, Won, Menu }
+
+record Session {
+    result: GameResult = GameResult.Menu
+    history: GameResult[] = []
+}
+
+task finish(mut session: Session, result: GameResult) do
+    session.result = result
+    push(mut session.history, result)
+end
+
+var session: Session = Session()
+print(session.result)
+finish(mut session, GameResult.Restart)
+finish(mut session, GameResult.Won)
+print(session.history)
+print(contains(session.history, GameResult.Won))

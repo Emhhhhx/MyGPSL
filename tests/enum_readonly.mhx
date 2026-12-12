@@ -1,0 +1,2 @@
+enum Color { Red }
+task paint(xs: Color[]) do xs[0] = Color.Red end

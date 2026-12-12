@@ -28,14 +28,37 @@
     *   用于无返回值 `task` 的默认返回结果，也可用于初始化无类型动态变量（如 `var res = none`）、判等（`x == none`）或输出（`print(none)`）。
     *   **非空安全边界**：`none` **不能**赋值给带具体类型的变量、字段或参数（如 `var s: str = none` 报错）。
 
-### 2. 复合类型
+### 2. 枚举标量
+
+```mhx
+enum GameResult { Quit, Restart, Won, Menu }
+record Session { result: GameResult = GameResult.Menu }
+
+task result() -> GameResult do
+    return GameResult.Won
+end
+
+var history: GameResult[] = []
+push(mut history, result())
+print(history[0])  # GameResult.Won
+```
+
+`enum` 在文件顶层声明一组非空、名称唯一的成员。类型名与 `record`、`task`（含计算任务）、其他枚举、内置函数及保留类型名不能重名。变量、形参和迭代变量不能遮蔽枚举类型名。记录字段属于记录自身，可以与类型同名。声明在文件中可前向引用。
+
+成员用 `EnumName.Member` 引用。成员名不引入独立变量，枚举类型名本身也不能作为值或构造函数。每个成员是携带枚举类型和成员名的不可变标量。`var` 可以重新绑定到同类型的另一个成员；未标注的普通 `var` 仍可动态改变类型。成员本身不能赋值、复合赋值或作为 `mut` 实参。禁止 `mut x: GameResult`，允许 `mut xs: GameResult[]`。
+
+同一枚举可以用 `==` 和 `!=` 比较，也可在任一侧与 `none` 判等。不同枚举的同名成员具有不同类型，直接比较会报错。枚举不参与算术、一元负号、大小比较或隐式整数、字符串及布尔转换。`str(GameResult.Won)` 和 `print(GameResult.Won)` 均显示 `GameResult.Won`。
+
+枚举可用于普通变量、形参、返回值、记录字段和默认值，以及上述位置的数组元素类型。包含枚举的数组和记录沿用传递式只读、显式传参和默认值隔离规则。`clone` 可以复制含枚举的复合对象，直接传入枚举标量仍报 `E_INVALID_ARG`。
+
+### 3. 复合类型
 
 *   **动态数组（`any[]`）与定型数组（`T[]`）**：有序可变序列，下标从 `0` 开始。
     *   无类型标注的字面量（如 `var a = [1, "hi"]`、`var empty = []`）创建动态数组 `any[]`。
     *   标注了元素类型的声明（如 `var a: int[] = [1, 2]`、`var empty: int[] = []`）或通过 `buffer(size, init)` 创建的数组为定型数组 `T[]`，运行时持续约束写入元素的类型。
 *   **记录（`record`）**：固定字段的具名复合类型。每个字段必须声明类型，可以提供默认表达式。运行时不能增删字段。
 
-### 3. 记录构造与默认值
+### 4. 记录构造与默认值
 
 ```mhx
 record Player { name: str, hp: int = 100, score: int = 0, tags: str[] = [] }
@@ -48,7 +71,7 @@ assert(len(b.tags) == 0, "independent tags")
 
 位置参数从第一个字段开始按声明顺序绑定。其后可按任意顺序写 `字段名: 表达式`。每个字段只能提供一次，所有无默认值的字段都必须提供，即使它排在可选字段之后。只有记录构造接受具名参数。`task` 和内置函数只接受位置参数。
 
-所有默认表达式都在执行前预检，包括未构造的记录和每次都显式传值的字段。默认表达式按普通 `task` 的文件作用域查找名称，只能读取已初始化的顶层 `let`。调用者的局部变量和字段名不会引入绑定。访问顶层 `var` 静态报 `E_GLOBAL_VAR`，构造时读取尚未初始化的顶层 `let` 运行时报 `E_UNDECLARED`。
+所有默认表达式都在执行前预检，包括未构造的记录和每次都显式传值的字段。默认表达式按普通 `task` 的文件作用域查找名称，可引用枚举成员，读取顶层变量时只允许已初始化的 `let`。调用者的局部变量和字段名不会引入绑定。访问顶层 `var` 静态报 `E_GLOBAL_VAR`，构造时读取尚未初始化的顶层 `let` 运行时报 `E_UNDECLARED`。
 
 显式实参先按书写顺序从左到右求值，保留原有引用和权限。随后按字段声明顺序求值省略项，每次构造都重新求值。每个复合默认结果先独立深拷贝，保留内部别名和只读视图，再应用字段类型约束。即使函数返回共享数组，定型也只影响副本。`tags` 的默认值是独立的空 `str[]`。动态结果不符合字段类型时触发 `E_RUNTIME_TYPE`。
 
@@ -90,6 +113,7 @@ MHX 将变量声明与函数参数统一在同一套**传递式深度只读（Tr
 *   **注释**：`#` 开始至行尾为单行注释。
 *   **语句分隔符 `SEP`**：语句以换行符 `NEWLINE` 或分号 `;` 分隔，连续多个 `NEWLINE` / `;` 折叠为单个 `SEP`。
 *   **定界符内忽略换行**：在圆括号 `( ... )`、方括号 `[ ... ]`、花括号 `{ ... }` 内部，词法分析器忽略所有 `NEWLINE`，允许长表达式、多行数组、多行参数列表及 `record` 字段跨行书写。
+*   **枚举成员分隔**：可使用逗号、分号或换行，允许尾随逗号。`enum Color { Red; Green; Blue }` 合法，`enum Color { Red Green Blue }` 非法。文法中的 `LINE_BREAK` 表示相邻成员标识符的源码行号不同，由解析器判断，不产生新 Token。
 *   **定界符外换行即断句**：在上述三类括号之外，遇到 `NEWLINE` 即结束当前语句。
 
 ### 2. 裸 `return` 边界与 `-> none` 契约
@@ -106,7 +130,10 @@ MHX 将变量声明与函数参数统一在同一套**传递式深度只读（Tr
 
 ```ebnf
 Program        := SEP? (TopItem (SEP TopItem)*)? SEP? EOF
-TopItem        := RecordDecl | TaskDecl | Stmt
+TopItem        := EnumDecl | RecordDecl | TaskDecl | Stmt
+
+EnumDecl       := "enum" IDENT "{" IDENT (EnumSep IDENT)* ","? "}"
+EnumSep        := "," | ";" | LINE_BREAK
 
 RecordDecl     := "record" IDENT "{" (FieldDecl (","? FieldDecl)*)? "}"
 FieldDecl      := IDENT ":" Type ("=" Expr)?
@@ -145,7 +172,7 @@ BreakStmt      := "break"
 ContinueStmt   := "continue"
 ExprStmt       := Expr
 
-Type           := ("int" | "str" | "bool" | "none" | IDENT) ("[" "]")?
+Type           := ("int" | "str" | "bool" | "none" | IDENT) ("[" "]")?  # IDENT 含 record 和 enum 类型名
 
 Expr           := OrExpr
 OrExpr         := AndExpr ("or" AndExpr)*
@@ -155,7 +182,7 @@ CompareExpr    := AddExpr (("==" | "!=" | "<" | "<=" | ">" | ">=") AddExpr)?
 AddExpr        := MulExpr (("+" | "-") MulExpr)*
 MulExpr        := UnaryExpr (("*" | "//" | "%") UnaryExpr)*
 UnaryExpr      := "-" UnaryExpr | PostfixExpr
-PostfixExpr    := PrimaryExpr ("." IDENT | "[" Expr "]" | "(" ArgList? ")")*
+PostfixExpr    := PrimaryExpr ("." IDENT | "[" Expr "]" | "(" ArgList? ")")*  # EnumName.Member 也使用点号
 ArgList        := PosArg ("," PosArg)* ("," NamedArg)* | NamedArg ("," NamedArg)*
 PosArg         := "mut"? Expr
 NamedArg       := IDENT ":" Expr     # 仅用于 record 构造，构造实参不接受 mut
@@ -186,8 +213,8 @@ SEP            := (NEWLINE | ";")+
     *   `a % b` 与被除数 `a` 同号（如 `-7 % 2 == -1`），恒满足 $a = (a \mathbin{//} b) \times b + (a \bmod b)$。
     *   除数为 `0` 触发运行时错误 `E_DIV_ZERO`。
 *   **复合赋值**：`target += expr` 与 `target -= expr` 仅对 `target` 地址求值一次，运算语义与 `+` / `-` 保持一致（`+` 仅支持 `int + int` 与 `str + str`；`-` 仅支持 `int - int`）。
-*   **比较运算**：不支持链式比较（如 `1 < x < 5` 为语法错误）；`==` 与 `!=` 支持同类基础类型及 `none` 比较；大小比较仅支持 `int` 与 `int` 或 `str` 与 `str`。
-*   **词法块级作用域**：文件顶层、每个 `task`、`when`/`elif`/`else` 分支、`while` 和 `for` 循环体均为独立作用域。`record` 与 `task` 仅允许在文件顶层定义。同一作用域块内禁止重复声明同名变量；普通 `task` 可读取顶层 `let` 常量，禁止读写顶层 `var` 变量；`compute task` 严禁访问任何外层变量。
+*   **比较运算**：不支持链式比较（如 `1 < x < 5` 为语法错误）。`==` 与 `!=` 支持同类基础类型、同一枚举类型及 `none` 比较。大小比较仅支持 `int` 与 `int` 或 `str` 与 `str`。
+*   **词法块级作用域**：文件顶层、每个 `task`、`when`/`elif`/`else` 分支、`while` 和 `for` 循环体均为独立作用域。`enum`、`record` 与 `task` 仅允许在文件顶层定义。同一作用域块内禁止重复声明同名变量。普通 `task` 可读取顶层 `let` 常量，禁止读写顶层 `var` 变量。`compute task` 严禁访问任何外层变量。
 
 ---
 
@@ -204,6 +231,8 @@ MHX 解释器采用两阶段执行管线：先完成词法分析、语法分析�
 | **语法与块结构** | 词法非法、括号未闭合、`when`/`while`/`for`/`task` 缺少配对 `end` 或多余 `end`。 | `E_SYNTAX` |
 | **名称与作用域** | 引用未声明的变量、函数或 `record`；同块内重复声明变量；顶层重复定义同名 `task`/`record`；在 `task` 内读写顶层 `var`。 | `E_UNDECLARED` / `E_REDECLARED` / `E_GLOBAL_VAR` |
 | **控制流合法性** | `return` 出现在函数体外；`break` 或 `continue` 出现在循环体外。 | `E_CONTROL_FLOW` |
+| **枚举声明与引用** | 空枚举或缺少分隔符、重名或遮蔽、成员不存在。 | `E_SYNTAX` / `E_REDECLARED` / `E_UNDECLARED` |
+| **枚举类型与权限** | 已知枚举类型冲突、非法运算、返回类型冲突、写入成员或将成员作为可写入口、枚举标量形参标注 `mut`。 | `E_TYPE_MISMATCH` / `E_RETURN_TYPE` / `E_IMMUTABLE_VAR` / `E_MUT_MISMATCH` |
 | **记录构造** | 未知字段、重复赋值、位置参数过多或缺少必填字段、具名参数后接位置参数或在非构造调用中具名。位置参数、具名参数和默认值均检查已知的类型冲突，包括数组字面量中的元素与嵌套构造。 | `E_UNDECLARED` / `E_REDECLARED` / `E_ARG_COUNT` / `E_SYNTAX` / `E_TYPE_MISMATCH` |
 | **字段访问** | 在已知记录上读写未声明的字段，包括嵌套路径和函数返回的记录。 | `E_UNDECLARED` |
 | **返回契约检查** | 普通任务返回已知与声明不兼容的值，包括定型数组字面量中的错误元素。具体返回类型禁止裸 `return`、`return none` 和遗漏返回的路径。 | `E_RETURN_TYPE` / `E_MISSING_RETURN` |
@@ -222,6 +251,7 @@ MHX 解释器采用两阶段执行管线：先完成词法分析、语法分析�
 | **动态边界类型检查** | 动态值写入带类型标注的 `let`/`var`、`record` 字段、带类型形参或带类型返回值时类型不匹配（含将 `none` 写入具体类型）。 | `E_RUNTIME_TYPE` |
 | **严格布尔条件** | 动态表达式作为 `when`/`elif`/`while` 条件，或参与 `and`/`or`/`not` 时结果不是 `bool`。 | `E_STRICT_BOOL` |
 | **动态运算合法性** | 动态值执行算术、大小比较或 `+` 拼接时两侧类型不合法。 | `E_INVALID_OP` |
+| **动态枚举值** | 动态值在类型边界或定型数组写入时不匹配，参与非法比较或作为 `mut` 标量实参。 | `E_RUNTIME_TYPE` / `E_ARRAY_ELEM_TYPE` / `E_INVALID_OP` / `E_MUT_MISMATCH` |
 | **传递式只读视图拦截** | 经由只读视图（如 `let a = [1]; var b = a; b[0] = 2` 或嵌套只读参数）触发的任何写入或 `mut` 传递。 | `E_READONLY_VIEW` |
 | **定型数组元素约束** | 向 `T[]` 数组执行下标写入或 `push` 时元素类型与 `T` 不符。 | `E_ARRAY_ELEM_TYPE` |
 | **内存、参数与算术安全** | 下标越界；空数组 `pop`；`buffer` 传入负长度；访问不存在的字段；除数为 `0`；`int(s)` 转换失败；`assert` 失败。 | `E_INDEX_OOB` / `E_INVALID_ARG` / `E_DIV_ZERO` / `E_ASSERT_FAIL` |
@@ -233,6 +263,7 @@ MHX 解释器采用两阶段执行管线：先完成词法分析、语法分析�
 ### 1. 允许子集与局部数组权限
 
 *   **允许类型**：`int`、`bool`、`int[]`、`bool[]`（返回值可为 `int`、`bool`、`int[]`、`bool[]` 或 `none`）。
+    *   计算任务的签名和函数体都不能使用枚举类型、枚举数组或枚举成员，违反时报 `E_COMPUTE_IMPURE`。
 *   **允许调用**：仅允许调用其他 `compute task` 以及纯内置函数 `len`、`range`、`buffer`。
     *   调用 `read`、`read_line`、`parse_int`、`trim`、`split`、`slice`、`contains` 或构造 `record` 均静态报 `E_COMPUTE_IMPURE`。
 *   **局部可写数组（调用帧内隔离）**：
@@ -276,7 +307,7 @@ MHX 解释器采用两阶段执行管线：先完成词法分析、语法分析�
 | `trim(s)` | 去除字符串两端连续的空格、`\t`、`\r` 和 `\n`，保留内部字符。 | 否 |
 | `split(s, sep)` | 两个参数均为 `str`。空分隔符按连续空白切分并忽略两端空白。非空分隔符按精确子串切分，保留首尾和相邻分隔符产生的空字段。始终返回新的 `str[]`，包括空数组。 | 否 |
 | `slice(x, start, end)` | 两个 `int` 边界分别截断到 `[0, len(x)]`，取左闭右开区间，起点不小于终点时结果为空。字符串按索引使用的 Unicode 字符切片。数组返回保留元素类型和权限的浅拷贝。 | 否 |
-| `contains(x, item)` | 返回 `bool`。字符串查找子串，要求 `item` 为 `str`。数组只匹配同类型的 `int`、`bool`、`str` 或两个 `none`，跳过异类型与复合对象，保留全局判等规则。 | 否 |
+| `contains(x, item)` | 返回 `bool`。字符串查找子串，要求 `item` 为 `str`。数组匹配同类型的 `int`、`bool`、`str`、同一枚举的相同成员或两个 `none`。跳过异类型与复合对象。 | 否 |
 | `assert(cond, msg)` | 严格要求 `cond` 为 `bool`；为 `false` 时中止程序并输出 `msg`（`E_ASSERT_FAIL`）。 | 否 |
 | `clock_ms()` | 返回单调递增毫秒时间戳 `int`（性能测试计时）。 | 否 |
 | `rand(lo, hi)` | 返回闭区间 `[lo, hi]` 内的随机整数（应用与小游戏开发）。 | 否 |

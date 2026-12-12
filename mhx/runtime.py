@@ -24,6 +24,12 @@ class RecordValue:
 
 
 @dataclass(frozen=True)
+class EnumValue:
+    enum_name: str
+    member: str
+
+
+@dataclass(frozen=True)
 class ReadOnlyView:
     value: TypedArray | RecordValue
 
@@ -55,6 +61,8 @@ def value_type(value):
         return value.element + "[]"
     if isinstance(value, RecordValue):
         return value.name
+    if isinstance(value, EnumValue):
+        return value.enum_name
     return SCALARS[type(value)]
 
 
@@ -113,6 +121,8 @@ def clone(value, seen):
 
 def display(value, active=None):
     value = unwrap(value)
+    if isinstance(value, EnumValue):
+        return f"{value.enum_name}.{value.member}"
     if value is None:
         return "none"
     if type(value) is bool:
@@ -136,6 +146,8 @@ def binary(op, left, right, site):
     if op in ("==", "!="):
         if left is None or right is None:
             equal = left is right
+        elif isinstance(left, EnumValue) and isinstance(right, EnumValue) and left.enum_name == right.enum_name:
+            equal = left == right
         elif type(left) is type(right) and type(left) in (int, bool, str):
             equal = left == right
         else:
@@ -342,6 +354,8 @@ class Interpreter:
                 element = self.checker.compute_arrays.get(node, "any")
                 return TypedArray(items, element)
             case s.Field():
+                if node in self.checker.enum_refs:
+                    return EnumValue(self.checker.enum_refs[node], node.name)
                 value = self.record(node, local)
                 item = unwrap(value).fields[node.name]
                 return view(item) if isinstance(value, ReadOnlyView) else item
@@ -371,6 +385,8 @@ class Interpreter:
         values = []
         for arg in node.args:
             value = self.evaluate(arg.value, local)
+            if arg.mutable and isinstance(value, EnumValue):
+                raise s.Error(arg.site, "E_MUT_MISMATCH", "enum scalars cannot be passed as mut")
             values.append(writable(value, arg.site) if arg.mutable else value)
         task = self.checker.tasks.get(name)
         record = self.checker.records.get(name)
@@ -508,7 +524,7 @@ class Interpreter:
                 if type(value) is str:
                     return require(item, str, site) in value
                 array = get_array(value, site)
-                return type(item) in SCALARS and any(
+                return (type(item) in SCALARS or isinstance(item, EnumValue)) and any(
                     type(entry) is type(item) and entry == item for entry in array.items
                 )
             case "len":

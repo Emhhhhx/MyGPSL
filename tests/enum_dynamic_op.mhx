@@ -1,0 +1,4 @@
+enum Color { Red }
+enum Other { Red }
+var c = Color.Red
+print(c == Other.Red)

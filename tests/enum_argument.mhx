@@ -1,0 +1,3 @@
+enum Color { Red }
+task paint(c: Color) do return end
+paint("Red")

@@ -71,6 +71,8 @@ class Checker:
     def __init__(self, program):
         self.tasks = {}
         self.records = {}
+        self.enums = {}
+        self.enum_refs = {}
         self.fields = {}
         self.constructor_args = {}
         self.in_default = False
@@ -84,12 +86,20 @@ class Checker:
         self.loop_depth = 0
         names = set(BUILTINS) | {"bool", "any"}
         for item in program:
-            if isinstance(item, (s.Record, s.Function)):
+            if isinstance(item, (s.Record, s.Function, s.Enum)):
                 if item.name in names:
                     fail(item.site, "E_REDECLARED", f"duplicate or reserved name {item.name!r}")
                 names.add(item.name)
-                declarations = self.records if isinstance(item, s.Record) else self.tasks
-                declarations[item.name] = item
+                if isinstance(item, s.Enum):
+                    members = self.enums[item.name] = set()
+                    for member in item.members:
+                        if member.value in members:
+                            fail(member.site, "E_REDECLARED", f"duplicate member {item.name}.{member.value}")
+                        members.add(member.value)
+                elif isinstance(item, s.Record):
+                    self.records[item.name] = item
+                else:
+                    self.tasks[item.name] = item
             else:
                 self.statements.append(item)
         for record in self.records.values():
@@ -137,7 +147,8 @@ class Checker:
             return
         name = token.value
         base = name.removesuffix("[]")
-        if base in {"int", "str", "bool", "none"} or base in self.records or name == "any[]":
+        if (base in {"int", "str", "bool", "none"} or base in self.records
+                or base in self.enums or name == "any[]"):
             return
         fail(token.site, "E_UNDECLARED", f"unknown or invalid type {name!r}")
 
@@ -149,10 +160,12 @@ class Checker:
             names.add(param.name)
             if self.compute and (param.mutable or type_of(param.annotation) not in COMPUTE_TYPES):
                 self.impure(param.site, "compute parameters must be non-mut and explicitly typed")
+            if param.mutable and type_of(param.annotation) in self.enums:
+                fail(param.site, "E_MUT_MISMATCH", "enum scalar parameters cannot be mut")
             self.annotation(param.annotation)
 
     def declare(self, node, typ, permission):
-        if node.name in self.scope.names:
+        if node.name in self.scope.names or node.name in self.enums:
             fail(node.site, "E_REDECLARED", f"duplicate binding {node.name!r}")
         symbol = Symbol(self.next_key, typ, permission, self.scope is self.globals)
         self.next_key += 1
@@ -176,6 +189,9 @@ class Checker:
         root = s.root_name(node)
         if root is None:
             return
+        if root.name in self.enums:
+            self.expression(node)  # Diagnose missing members and compute violations first.
+            fail(root.site, "E_IMMUTABLE_VAR", f"cannot write through enum {root.name!r}")
         symbol = self.resolve(root)
         if symbol.permission:
             if self.compute and symbol.permission == "E_READONLY_PARAM":
@@ -263,7 +279,7 @@ class Checker:
         typ = self.expression(node)
         if self.compute:
             self.require(node, typ, "bool")
-        elif self.literal_type(node) not in (None, "bool"):
+        elif typ in self.enums or self.literal_type(node) not in (None, "bool"):
             fail(node.site, "E_TYPE_MISMATCH", "condition must be bool")
 
     def require(self, node, actual, expected):
@@ -283,8 +299,10 @@ class Checker:
                         self.impure(node.value.site, "unsupported or ambiguous compute local type")
                     if annotation:
                         self.require(node.value, actual, annotation)
-                elif annotation and self.literal_conflict(node.value, actual, annotation):
-                    fail(node.value.site, "E_TYPE_MISMATCH", f"expected {annotation}, got {actual}")
+                elif annotation:
+                    self.check_enum_boundary(node.value, annotation)
+                    if self.literal_conflict(node.value, actual, annotation):
+                        fail(node.value.site, "E_TYPE_MISMATCH", f"expected {annotation}, got {actual}")
                 typ = annotation or (actual if self.compute or not node.mutable else None)
                 self.declare(node, typ, None if node.mutable else "E_IMMUTABLE_VAR")
             case s.Assign():
@@ -299,6 +317,8 @@ class Checker:
                     self.check_operation(node, typ, actual)
                 elif isinstance(node.target, s.Index):
                     self.check_type(node.value, element_type(self.types[node.target.base]))
+                elif typ:
+                    self.check_enum_boundary(node.value, typ)
             case s.Expression():
                 self.expression(node.value)
             case s.When():
@@ -402,9 +422,15 @@ class Checker:
                 return expected if is_array(expected) else "any[]"
             case s.Field():
                 if self.compute:
-                    self.impure(node.site, "record fields are not allowed in compute tasks")
+                    self.impure(node.site, "record fields and enums are not allowed in compute tasks")
+                if isinstance(node.base, s.Name) and node.base.name in self.enums:
+                    name = node.base.name
+                    if node.name not in self.enums[name]:
+                        fail(node.site, "E_UNDECLARED", f"unknown enum member {name}.{node.name}")
+                    self.enum_refs[node] = name
+                    return name
                 base = self.expression(node.base)
-                if base in self.fields and node.name not in self.fields[base]:
+                if base in self.enums or (base in self.fields and node.name not in self.fields[base]):
                     fail(node.site, "E_UNDECLARED", f"unknown field {node.name!r} of {base}")
                 return self.fields.get(base, {}).get(node.name)
             case s.Index():
@@ -420,8 +446,8 @@ class Checker:
                 actual = self.expression(node.value)
                 if self.compute:
                     self.require(node.value, actual, expected)
-                elif node.op == "-":
-                    self.check_type(node.value, "int", site=node.site)
+                elif node.op == "-" or actual in self.enums:
+                    self.check_type(node.value, expected, site=node.site)
                 return expected
             case s.Binary():
                 left = self.expression(node.left)
@@ -430,8 +456,13 @@ class Checker:
                     if self.compute:
                         self.require(node.left, left, "bool")
                         self.require(node.right, right, "bool")
+                    elif left in self.enums or (right in self.enums and self.is_bool(node.left, node.op == "and")):
+                        fail(node.site, "E_TYPE_MISMATCH", "logical operand must be bool")
                     return "bool"
                 if node.op in ("==", "!="):
+                    if (left not in (None, "none") and right not in (None, "none")
+                            and left != right and (left in self.enums or right in self.enums)):
+                        fail(node.site, "E_TYPE_MISMATCH", f"cannot compare {left} and {right}")
                     if self.compute and "none" not in (left, right) and (
                         left != right or left not in {"int", "bool"}
                     ):
@@ -449,6 +480,18 @@ class Checker:
                 )
             case s.Call():
                 return self.call(node)
+
+    def check_enum_boundary(self, node, expected):
+        """Check enum contracts without tightening unrelated dynamic boundaries."""
+        if not self.enums:
+            return
+        actual = self.types[node]
+        if (expected.removesuffix("[]") in self.enums
+                or actual is not None and actual.removesuffix("[]") in self.enums):
+            self.check_type(node, expected)
+        elif isinstance(node, s.Array) and (element := element_type(expected)):
+            for item in node.items:
+                self.check_enum_boundary(item, element)
 
     def check_type(self, node, expected, code="E_TYPE_MISMATCH", site=None):
         """Check a previously visited expression without narrowing dynamic values."""
@@ -545,8 +588,12 @@ class Checker:
                 self.writing(arg.value)
             annotation = type_of(params[index].annotation) if params is not None else None
             actual = self.expression(arg.value, annotation)
+            if mutable and actual in self.enums:
+                fail(arg.site, "E_MUT_MISMATCH", "enum scalars cannot be passed as mut")
             if self.compute and annotation:
                 self.require(arg.value, actual, annotation)
+            elif annotation:
+                self.check_enum_boundary(arg.value, annotation)
             actuals.append(actual)
 
         if name == "push":

@@ -26,6 +26,15 @@
 
 数组字面量默认为动态数组。显式数组契约接受元素全部匹配的动态数组，包括空字面量。普通绑定、字段、参数与返回边界定型时保留同一存储及现有只读属性。计算函数将需要定型的动态实参复制为定型输入，以保持纯计算边界。实参从左到右求值，再检查当前数组内容。普通代码借同一存储的另一可写引用更新元素时，从只读视图可观察到该更新。
 
+## 枚举从声明到求值
+
+1. `Parser.top_item()` 解析 `enum`，用 `Enum` 节点保存类型名和成员 Token。花括号内换行仍被词法分析器忽略。没有逗号或分号时，解析器比较相邻成员的 `site.line`。空枚举和同行空格分隔报 `E_SYNTAX`。
+2. `Checker` 先收集文件内所有类型与任务。`enums` 保存各类型的成员名，`declare()` 阻止绑定遮蔽枚举类型。`Color.Red` 沿用 `Field` 节点。若基名是枚举类型，检查成员后将该引用记入 `enum_refs`，否则按普通记录字段解析。`paint.color` 可以返回枚举值，但访问本身仍遵守记录权限。
+3. 静态类型仍是 `"Color"` 和 `"Color[]"`。`check_enum_boundary()` 在声明、更新和传参时复用 `check_type()`，保留其他动态边界的检查时机。普通未标注 `var` 继续用 Python `None` 表示未知。计算任务签名、局部类型和成员表达式均受纯度门禁约束。
+4. 解释器把成员引用求值为冻结的 `EnumValue(enum_name, member)`。`value_type()` 返回枚举名，`conform()` 和 `element_check()` 据此检查契约。`display()` 输出限定名。成员不包装只读视图，`clone()` 复制容器时可以复用不可变标量。直接跨枚举判等会报错，`contains()` 则跳过其他枚举的成员。
+
+可运行 `python -m mhx examples/game_result.mhx` 检查默认字段和定型数组。对比 `tests/enum_equality.mhx` 和 `tests/enum_dynamic_op.mhx`，前者在预检时报 `E_TYPE_MISMATCH`，后者执行时才报 `E_INVALID_OP`。
+
 ## 只读查看 C++ 和执行路径
 
 ```powershell
@@ -66,4 +75,4 @@ Get-Content -Encoding UTF8 tests/sokoban-demo.in | python -m mhx apps/sokoban/ma
 python tools/test.py
 ```
 
-应用的地形与箱子分层保存，撤销栈的元素类型是 `Move`，关卡布局由顶层 `let` 提供。游戏接收到空输入行时退出，因为 `read()` 在输入结束时同样返回空串。完整回放逐行比较标准输出。
+应用的地形与箱子分层保存，撤销栈的元素类型是 `Move`，关卡布局由顶层 `let` 提供。`play() -> GameResult` 返回 `Quit`、`Restart`、`Won` 或 `Menu`，由 `run_game()` 判断下一步。输入命令与界面文本仍使用字符串。游戏接收到空输入行时退出，因为 `read()` 在输入结束时同样返回空串。完整回放逐行比较标准输出。
