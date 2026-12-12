@@ -9,16 +9,39 @@ MHX 是一门带静态预检的脚本语言。Python 执行通用代码，`compu
 ```powershell
 python -m mhx examples/hello.mhx
 '小明' | python -m mhx examples/player.mhx
+'move +3 -4' | python -m mhx examples/commands.mhx
+python -m mhx --check examples/commands.mhx
+python -m mhx --stats --profile tests/compute_ok.mhx
 python -m mhx apps/sokoban/main.mhx
 ```
 
 推箱子使用关卡编号选关，W/A/S/D 移动，U 撤销，R 重开，M 返回菜单，Q 退出。完整三关回放输入和期望输出保存在 [tests/sokoban-demo.in](tests/sokoban-demo.in) 与 [tests/sokoban-demo.out](tests/sokoban-demo.out)。
+
+`--check` 只做词法、语法和静态预检，不运行脚本、读取程序输入或编译，优先于统计开关。`--stats` 在正常结束后向 `stderr` 输出按名称排序的计算任务行和总计，区分原生成功、溢出重算、后端不可用、磁盘缓存命中和编译。`stdout` 保留给程序。
+
+## 普通代码示例
+
+```mhx
+record Player { name: str, hp: int = 100, tags: str[] = [] }
+var p = Player("小明", tags: split("red blue", ""))
+var q = Player(hp: 80, name: "小红")
+let n = parse_int(trim(read()))
+when n != none and contains(p.tags, "red") do
+    p.hp += n
+end
+var first = slice(p.tags, 0, 1)
+```
+
+构造时位置参数在前，具名参数顺序不限。显式实参从左到右求值，省略的默认项按声明顺序在文件作用域求值，只能读取已初始化的顶层 `let`。复合默认值独立深拷贝并保留只读权限。显式传入的对象保留引用。
+
+`parse_int` 接受带可选正负号的十进制字符串，非法文本返回 `none`，`int` 仍报错。`trim` 去掉两端空格、制表符和换行符（含回车）。`split` 返回 `str[]`，空分隔符按空白分词，非空分隔符保留空字段。`slice` 按截断后的左闭右开区间切片，数组外层独立可写，元素类型和只读权限保留。`contains` 查找子串或同类型标量及 `none`，跳过复合元素。以上五个内置函数与记录构造均不可用于 `compute task`。
 
 ## 测试与基准
 
 ```powershell
 python tools/test.py
 python tools/test.py --require-native
+python -m unittest discover -s tests -v
 python tools/benchmark.py --output build/benchmark-v03.json
 ```
 

@@ -1,6 +1,6 @@
 # MHX v0.3 开发指南
 
-语言行为由 [v0.3 规范](language-v0.3.md) 定义。仓库根目录下使用 `python -m mhx [--engine=auto|interp|native] [--profile] <file.mhx>`。MHX 文件及标准输入输出使用 UTF-8。
+语言行为由 [v0.3 规范](language-v0.3.md) 定义。仓库根目录下使用 `python -m mhx [--engine=auto|interp|native] [--check] [--profile] [--stats] <file.mhx>`。MHX 文件及标准输入输出使用 UTF-8。`--check` 在预检后直接返回。`--stats` 只在执行成功时向 `stderr` 输出计算任务计数与总计，字段定义见规范第八节。
 
 ## 从源码到执行
 
@@ -20,8 +20,9 @@
 
 ```powershell
 python -m mhx --engine=interp tests/arrays_return.mhx
-python -m mhx --engine=native --profile tests/arrays_return.mhx
+python -m mhx --engine=native --profile --stats tests/arrays_return.mhx
 python tools/test.py --require-native
+python -m unittest discover -s tests -v
 ```
 
 共享库缓存键包含转译入口及依赖的源码、ABI 支撑代码、编译选项、平台与编译器标识。Windows 使用 `-std=c++17 -O3 -shared -static-libgcc -static-libstdc++`，Linux 使用 `-std=c++17 -O3 -shared -fPIC`。macOS 构建选项使用 `-dynamiclib -fPIC`。可用 `CXX` 指定兼容的编译器可执行文件。

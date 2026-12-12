@@ -1,0 +1,33 @@
+let wide = parse_int(" \t+9223372036854775808123\r\n")
+assert(wide != none and wide == 9223372036854775808123, "wide")
+assert(parse_int(" -001 ") == -1 and parse_int("0") == 0, "signed")
+for bad in ["", " ", "+", "-", "1 0", "1.0", "1_2", "９", "3x"] do
+    assert(parse_int(bad) == none, "bad integer")
+end
+assert(trim(" \t\r\n a b \t\r\n") == "a b", "trim")
+let words = split("  move\t  3 4\n", "")
+assert(len(words) == 3 and words[1] == "3", "words")
+assert(len(split("\t\n", "")) == 0, "empty")
+var fields = split("::a::::", "::")
+assert(len(fields) == 4 and fields[0] == "" and fields[2] == "" and fields[3] == "", "fields")
+assert(slice("甲乙丙", -1, 2) == "甲乙" and slice("abc", 2, 1) == "", "characters")
+assert(contains("甲乙", "甲") and contains("", ""), "substring")
+assert(contains(words, "move") and contains([true, "1", none, 1], 1), "mixed")
+assert(not contains([true], 1) and not contains([0], false), "bool")
+assert(contains([1, none], none) and not contains([], none), "none")
+
+record Item { n: int }
+var item = Item(7)
+var src = [item, [2], none]
+var copy = slice(src, -9, 999999999999999999999)
+copy[0].n = 8
+copy[1] = false
+pop(mut copy)
+assert(item.n == 8 and src[1][0] == 2 and len(src) == 3, "shallow")
+assert(not contains(src, item) and not contains(src, src[1]), "no composite equality")
+var tail = slice(words, 1, 20)
+tail[0] = "x"
+push(mut tail, "y")
+assert(words[1] == "3" and len(tail) == 3, "writable outer copy")
+assert(len(slice(words, 0, -1)) == 0 and len(slice(words, 5, 8)) == 0, "empty slice")
+print("text and arrays ok")

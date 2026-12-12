@@ -1,0 +1,3 @@
+record R { n: int = x }
+R()
+let x = 1

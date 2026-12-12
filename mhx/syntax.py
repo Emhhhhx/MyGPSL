@@ -159,6 +159,7 @@ class Binary(Node):
 class Argument(Node):
     value: Node
     mutable: bool
+    name: str | None = None
 
 
 @dataclass(frozen=True, eq=False)
@@ -226,6 +227,7 @@ class Parameter(Node):
     name: str
     annotation: Token | None
     mutable: bool
+    default: Node | None = None
 
 
 @dataclass(frozen=True, eq=False)
@@ -322,7 +324,8 @@ class Parser:
         mutable = not field and bool(self.take("mut"))
         name = self.expect("name")
         annotation = self.annotation() if (self.expect(":") if field else self.take(":")) else None
-        return Parameter(name.site, name.value, annotation, mutable)
+        default = self.expr() if field and self.take("=") else None
+        return Parameter(name.site, name.value, annotation, mutable, default)
 
     def comma_list(self, end, parse_item):
         items = []
@@ -431,6 +434,10 @@ class Parser:
                 return result
 
     def argument(self):
+        if self.current.kind == "name" and self.tokens[self.pos + 1].kind == ":":
+            name = self.expect("name")
+            self.expect(":")
+            return Argument(name.site, self.expr(), False, name.value)
         marker = self.take("mut")
         value = self.expr()
         return Argument(marker.site if marker else value.site, value, bool(marker))

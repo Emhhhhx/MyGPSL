@@ -10,12 +10,15 @@ BUILTINS = {
     "buffer": ((False, False),), "range": ((False,), (False, False)),
     "push": ((True, False),), "pop": ((True,),), "clone": ((False,),),
     "str": ((False,),), "int": ((False,),), "assert": ((False, False),),
+    "parse_int": ((False,),), "trim": ((False,),), "split": ((False, False),),
+    "slice": ((False, False, False),), "contains": ((False, False),),
     "clock_ms": ((),), "rand": ((False, False),),
 }
 BUILTIN_RESULTS = {
     "print": "none", "read": "str", "len": "int", "range": "<range>",
     "push": "none", "str": "str", "int": "int", "assert": "none",
     "clock_ms": "int", "rand": "int",
+    "trim": "str", "split": "str[]", "contains": "bool",
 }
 COMPUTE_TYPES = {"int", "bool", "int[]", "bool[]"}
 COMPUTE_BUILTINS = {"len", "range", "buffer"}
@@ -65,6 +68,8 @@ class Checker:
         self.tasks = {}
         self.records = {}
         self.fields = {}
+        self.constructor_args = {}
+        self.in_default = False
         self.statements = []
         self.types = {}
         self.compute_arrays = {}
@@ -94,6 +99,12 @@ class Checker:
             self.signature(task.params)
         self.function = None
         self.sequence(self.statements)
+        self.in_default = True
+        for record in self.records.values():
+            for field in record.fields:
+                if field.default is not None:
+                    self.check_default(field.default, type_of(field.annotation))
+        self.in_default = False
         for task in self.tasks.values():
             self.function = task
             self.scope = Scope(self.globals)
@@ -147,11 +158,11 @@ class Checker:
             if self.compute:
                 self.impure(node.site, f"external or unknown variable {node.name!r}")
             fail(node.site, "E_UNDECLARED", f"unknown variable {node.name!r}")
-        if symbol.global_binding and self.function:
+        if symbol.global_binding and (self.function or self.in_default):
             if self.compute:
                 self.impure(node.site, f"cannot access external variable {node.name!r}")
             if symbol.permission is None:
-                fail(node.site, "E_GLOBAL_VAR", f"task cannot access top-level var {node.name!r}")
+                fail(node.site, "E_GLOBAL_VAR", f"cannot access top-level var {node.name!r}")
         self.symbols[node] = symbol
         return symbol
 
@@ -382,6 +393,8 @@ class Checker:
                 if self.compute:
                     self.impure(node.site, "record fields are not allowed in compute tasks")
                 base = self.expression(node.base)
+                if self.in_default and base in self.fields and node.name not in self.fields[base]:
+                    fail(node.site, "E_UNDECLARED", f"unknown field {node.name!r} of {base}")
                 return self.fields.get(base, {}).get(node.name)
             case s.Index():
                 base = self.expression(node.base)
@@ -422,6 +435,53 @@ class Checker:
             case s.Call():
                 return self.call(node)
 
+    def check_default(self, node, expected):
+        actual = self.expression(node, expected)
+        if isinstance(node, s.Array) and is_array(expected) and expected != "any[]":
+            for item in node.items:
+                self.check_default_type(item, self.types[item], expected[:-2])
+        self.check_default_type(node, actual, expected)
+
+    @staticmethod
+    def check_default_type(node, actual, expected):
+        if actual is None or actual == expected:
+            return
+        if is_array(actual) and is_array(expected) and "any[]" in (actual, expected):
+            return
+        fail(node.site, "E_TYPE_MISMATCH", f"field default expects {expected}, got {actual}")
+
+    def constructor(self, node, record):
+        # Store source indices so argument evaluation never follows field order.
+        indices = {}
+        named = False
+        for index, arg in enumerate(node.args):
+            if arg.name is not None:
+                named = True
+                field = arg.name
+                if field not in self.fields[record.name]:
+                    fail(arg.site, "E_UNDECLARED", f"unknown field {field!r} of {record.name}")
+            else:
+                if named:
+                    fail(arg.site, "E_SYNTAX", "positional argument after named argument")
+                if index >= len(record.fields):
+                    fail(node.site, "E_ARG_COUNT", f"too many arguments for {record.name}")
+                field = record.fields[index].name
+            if field in indices:
+                fail(arg.site, "E_REDECLARED", f"duplicate argument for field {field!r}")
+            if arg.mutable:
+                fail(arg.site, "E_MUT_MISMATCH", "unexpected mut argument")
+            indices[field] = index
+            expected = self.fields[record.name][field]
+            if self.in_default:
+                self.check_default(arg.value, expected)
+            else:
+                self.expression(arg.value, expected)
+        for field in record.fields:
+            if field.name not in indices and field.default is None:
+                fail(node.site, "E_ARG_COUNT", f"missing required field {field.name!r} of {record.name}")
+        self.constructor_args[node] = indices
+        return record.name
+
     def call(self, node):
         name = node.callee.name if isinstance(node.callee, s.Name) else None
         params = None
@@ -432,10 +492,9 @@ class Checker:
             if self.compute and not target.compute:
                 self.impure(node.site, f"cannot call ordinary task {name!r}")
         elif name in self.records:
-            params = self.records[name].fields
-            result = name
             if self.compute:
                 self.impure(node.site, "record construction is not allowed in compute tasks")
+            return self.constructor(node, self.records[name])
         elif name in BUILTINS:
             if self.compute and name not in COMPUTE_BUILTINS:
                 self.impure(node.site, f"cannot call {name!r}")
@@ -446,6 +505,9 @@ class Checker:
                 self.impure(node.site, f"unknown or unsupported callable {name!r}")
             fail(node.site, "E_UNDECLARED", f"unknown callable {name!r}")
 
+        for arg in node.args:
+            if arg.name is not None:
+                fail(arg.site, "E_SYNTAX", "named arguments are only allowed in record constructors")
         if params is not None:
             modes = (tuple(param.mutable for param in params),)
         try:
@@ -465,6 +527,8 @@ class Checker:
                 self.require(arg.value, actual, annotation)
             actuals.append(actual)
 
+        if name == "slice" or (self.in_default and name == "clone"):
+            return actuals[0]
         if name == "buffer":
             if self.compute:
                 self.require(node.args[0], actuals[0], "int")

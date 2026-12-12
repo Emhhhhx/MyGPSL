@@ -33,7 +33,24 @@
 *   **动态数组（`any[]`）与定型数组（`T[]`）**：有序可变序列，下标从 `0` 开始。
     *   无类型标注的字面量（如 `var a = [1, "hi"]`、`var empty = []`）创建动态数组 `any[]`。
     *   标注了元素类型的声明（如 `var a: int[] = [1, 2]`、`var empty: int[] = []`）或通过 `buffer(size, init)` 创建的数组为定型数组 `T[]`，运行时持续约束写入元素的类型。
-*   **记录（`record`）**：固定字段的具名复合类型。每个字段必须声明具体类型，构造时按声明顺序传参，不允许在运行时动态增删字段。
+*   **记录（`record`）**：固定字段的具名复合类型。每个字段必须声明类型，可以提供默认表达式。运行时不能增删字段。
+
+### 3. 记录构造与默认值
+
+```mhx
+record Player { name: str, hp: int = 100, score: int = 0, tags: str[] = [] }
+var a = Player("小明", 80, 10)
+var b = Player(score: 10, name: "小明")
+var c = Player("小明", score: 10)
+push(mut a.tags, "队长")
+assert(len(b.tags) == 0, "independent tags")
+```
+
+位置参数从第一个字段开始按声明顺序绑定。其后可按任意顺序写 `字段名: 表达式`。每个字段只能提供一次，所有无默认值的字段都必须提供，即使它排在可选字段之后。只有记录构造接受具名参数。`task` 和内置函数只接受位置参数。
+
+所有默认表达式都在执行前预检，包括未构造的记录和每次都显式传值的字段。默认表达式按普通 `task` 的文件作用域查找名称，只能读取已初始化的顶层 `let`。调用者的局部变量和字段名不会引入绑定。访问顶层 `var` 静态报 `E_GLOBAL_VAR`，构造时读取尚未初始化的顶层 `let` 运行时报 `E_UNDECLARED`。
+
+显式实参先按书写顺序从左到右求值，保留原有引用和权限。随后按字段声明顺序求值省略项，每次构造都重新求值。每个复合默认结果先独立深拷贝，保留内部别名和只读视图，再应用字段类型约束。即使函数返回共享数组，定型也只影响副本。`tags` 的默认值是独立的空 `str[]`。动态结果不符合字段类型时触发 `E_RUNTIME_TYPE`。
 
 ---
 
@@ -61,7 +78,7 @@ MHX 将变量声明与函数参数统一在同一套**传递式深度只读（Tr
 
 1.  **运行时视图传染**：当复合对象绑定至 `let` 变量或传入非 `mut` 形参时，解释器为其包裹轻量只读代理视图 `ReadOnlyView(obj)`。读取该视图的嵌套字段或数组元素时，若结果仍为复合对象，自动继续返回只读视图。
 2.  **防赋值绕过**：若将只读对象赋给新的 `var` 变量（如 `let a = [1, 2]; var b = a`），`b` 本身可重新绑定至其他对象，但其当前持有的仍是只读视图，执行 `b[0] = 9` 会在运行时触发 `E_READONLY_VIEW`。
-3.  **显式解绑**：需要基于只读对象生成可修改副本时，必须显式调用 `clone(obj)`。
+3.  **显式解绑**：`clone(obj)` 生成可写的独立深拷贝。`slice` 只复制数组外层，从只读数组取得的复合元素以及原本只读的元素仍传递式只读。
 4.  **别名语义**：若同一次调用中同时传入只读引用与 `mut` 引用指向同一底层对象，遵循 C++ `const&` 语义——只读参数仅禁止经由自身入口写入，不禁止底层对象经由另一 `mut` 参数被修改。
 
 ---
@@ -92,7 +109,7 @@ Program        := SEP? (TopItem (SEP TopItem)*)? SEP? EOF
 TopItem        := RecordDecl | TaskDecl | Stmt
 
 RecordDecl     := "record" IDENT "{" (FieldDecl (","? FieldDecl)*)? "}"
-FieldDecl      := IDENT ":" Type
+FieldDecl      := IDENT ":" Type ("=" Expr)?
 
 TaskDecl       := "compute"? "task" IDENT "(" ParamList? ")" ("->" Type)?
                   "do" SEP? Block "end"
@@ -139,8 +156,9 @@ AddExpr        := MulExpr (("+" | "-") MulExpr)*
 MulExpr        := UnaryExpr (("*" | "//" | "%") UnaryExpr)*
 UnaryExpr      := "-" UnaryExpr | PostfixExpr
 PostfixExpr    := PrimaryExpr ("." IDENT | "[" Expr "]" | "(" ArgList? ")")*
-ArgList        := Arg ("," Arg)*
-Arg            := "mut"? Expr
+ArgList        := PosArg ("," PosArg)* ("," NamedArg)* | NamedArg ("," NamedArg)*
+PosArg         := "mut"? Expr
+NamedArg       := IDENT ":" Expr     # 仅用于 record 构造，构造实参不接受 mut
 PrimaryExpr    := INT | STRING | "true" | "false" | "none" | IDENT
                 | ArrayLiteral | "(" Expr ")"
 ArrayLiteral   := "[" (Expr ("," Expr)*)? "]"
@@ -184,6 +202,7 @@ MHX 解释器采用两阶段执行管线：先完成词法分析、语法分析�
 | **语法与块结构** | 词法非法、括号未闭合、`when`/`while`/`for`/`task` 缺少配对 `end` 或多余 `end`。 | `E_SYNTAX` |
 | **名称与作用域** | 引用未声明的变量、函数或 `record`；同块内重复声明变量；顶层重复定义同名 `task`/`record`；在 `task` 内读写顶层 `var`。 | `E_UNDECLARED` / `E_REDECLARED` / `E_GLOBAL_VAR` |
 | **控制流合法性** | `return` 出现在函数体外；`break` 或 `continue` 出现在循环体外。 | `E_CONTROL_FLOW` |
+| **记录构造** | 未知字段、重复赋值、位置参数过多或缺少必填字段、具名参数后接位置参数或在非构造调用中具名、可判定的默认值类型冲突。 | `E_UNDECLARED` / `E_REDECLARED` / `E_ARG_COUNT` / `E_SYNTAX` / `E_TYPE_MISMATCH` |
 | **返回契约检查** | `-> none` 返回非 `none` 值；`-> T` 使用裸 `return` / `return none` 或存在遗漏返回的控制流路径。 | `E_RETURN_TYPE` / `E_MISSING_RETURN` |
 | **`let` 深度不可变契约** | 对 `let` 变量或其字段/下标执行赋值，或将其（或其子路径）作为 `mut` 实参传出。 | `E_IMMUTABLE_VAR` |
 | **`mut` 双向对称性** | 实参数量不匹配；形参要求 `mut` 但调用处漏写 `mut`；形参未标 `mut` 但调用处多写 `mut`。 | `E_ARG_COUNT` / `E_MUT_MISMATCH` |
@@ -210,6 +229,7 @@ MHX 解释器采用两阶段执行管线：先完成词法分析、语法分析�
 
 *   **允许类型**：`int`、`bool`、`int[]`、`bool[]`（返回值可为 `int`、`bool`、`int[]`、`bool[]` 或 `none`）。
 *   **允许调用**：仅允许调用其他 `compute task` 以及纯内置函数 `len`、`range`、`buffer`。
+    *   调用 `parse_int`、`trim`、`split`、`slice`、`contains` 或构造 `record` 均静态报 `E_COMPUTE_IMPURE`。
 *   **局部可写数组（调用帧内隔离）**：
     *   允许使用 `buffer(size, init)` 或定型数组字面量创建局部 `var` 数组（如 `var flags: int[] = buffer(n + 1, 1)`）。
     *   允许对局部 `var` 数组执行下标读写（`flags[i] = 0`）。执行过程中，局部数组由当前调用帧持有。成功返回时按下一节的规则交付数组结果。
@@ -246,13 +266,45 @@ MHX 解释器采用两阶段执行管线：先完成词法分析、语法分析�
 | `pop(mut arr)` | 弹出并返回数组末尾元素；空数组触发 `E_INDEX_OOB`。 | 否 |
 | `clone(x)` | 返回数组或 `record` 的可变深拷贝，用于脱离只读视图。 | 否 |
 | `str(x)` / `int(s)` | 显式类型转换；`int(s)` 无法解析十进制整数时触发 `E_INVALID_ARG`。 | 否 |
+| `parse_int(s)` | 与 `int(s)` 同样要求 `str`，去掉首尾空白后只接受可选正负号和至少一个 ASCII 数字。返回任意精度整数，非法文本返回 `none`，可用 `== none` 或 `!= none` 判断。 | 否 |
+| `trim(s)` | 去除字符串两端连续的空格、`\t`、`\r` 和 `\n`，保留内部字符。 | 否 |
+| `split(s, sep)` | 两个参数均为 `str`。空分隔符按连续空白切分并忽略两端空白。非空分隔符按精确子串切分，保留首尾和相邻分隔符产生的空字段。始终返回新的 `str[]`，包括空数组。 | 否 |
+| `slice(x, start, end)` | 两个 `int` 边界分别截断到 `[0, len(x)]`，取左闭右开区间，起点不小于终点时结果为空。字符串按索引使用的 Unicode 字符切片。数组返回保留元素类型和权限的浅拷贝。 | 否 |
+| `contains(x, item)` | 返回 `bool`。字符串查找子串，要求 `item` 为 `str`。数组只匹配同类型的 `int`、`bool`、`str` 或两个 `none`，跳过异类型与复合对象，保留全局判等规则。 | 否 |
 | `assert(cond, msg)` | 严格要求 `cond` 为 `bool`；为 `false` 时中止程序并输出 `msg`（`E_ASSERT_FAIL`）。 | 否 |
 | `clock_ms()` | 返回单调递增毫秒时间戳 `int`（性能测试计时）。 | 否 |
 | `rand(lo, hi)` | 返回闭区间 `[lo, hi]` 内的随机整数（应用与小游戏开发）。 | 否 |
 
 ---
 
-## 八、统一错误输出格式
+这五个函数均不修改实参。数组操作接受动态数组、定型数组和它们的只读视图。类型错误报 `E_INVALID_ARG`，`bool` 不能充当整数。`parse_int` 返回的 `none` 仍受具体类型非空约束。
+
+## 八、命令行与统一错误输出格式
+
+```powershell
+python -m mhx --check examples/commands.mhx
+python -m mhx --engine=auto --stats --profile tests/compute_ok.mhx
+```
+
+`--check` 完成词法、语法和全部静态预检后退出，不创建解释器或原生后端、不读取程序输入、不编译。成功返回 0，静态错误返回 1 并输出 `[StaticError]`。文件读取错误仍返回 1 并输出 `[RuntimeError]`。同时指定 `--stats` 或 `--profile` 时均无统计输出。
+
+`--stats` 在正常结束后将计算任务按名称排序写到 `stderr`，最后一行是总计。没有计算调用时也输出全零总计。程序输出仍写到 `stdout`，`--profile` 可同时使用并保留原有格式。示例格式如下。
+
+```text
+stats task sieve calls=3 cpp_hits=2 overflow_fallbacks=1 unavailable_fallbacks=0 cache_hit=1 compiled=0
+stats total calls=3 cpp_hits=2 overflow_fallbacks=1 unavailable_fallbacks=0 cache_hit=1 compiled=0
+```
+
+| 字段 | 计数规则 |
+| --- | --- |
+| `calls` | 进入解释器分派的计算调用。C++ 库内部互调和溢出重算中的内部调用不另计。 |
+| `cpp_hits` | 原生执行成功并交付结果。 |
+| `overflow_fallbacks` | 输入超出有符号 64 位范围或计算溢出后从入口重算。 |
+| `unavailable_fallbacks` | 自动模式下因后端不可用而降级。显式 `--engine=interp` 不计回退。 |
+| `cache_hit` | 成功加载已有磁盘缓存产物。 |
+| `compiled` | 本进程成功编译。复用进程内已加载的库不会增加编译或缓存命中计数。 |
+
+### 诊断
 
 所有静态与运行时错误均输出至 `stderr` 并以非零退出码终止，采用单行结构化格式，便于开发者和编程 Agent 自动解析定位：
 

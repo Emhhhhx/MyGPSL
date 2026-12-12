@@ -5,8 +5,10 @@ from dataclasses import dataclass, field
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,18 +28,24 @@ class Case:
     profile: dict | None = None
     env: dict = field(default_factory=dict)
     unavailable: bool = False
+    check_only: bool = False
+    stats: tuple | None = None
 
 
-def run(case):
+def run(case, cwd=ROOT):
     command = [sys.executable, "-m", "mhx", f"--engine={case.engine}"]
     if case.profile is not None:
         command.append("--profile")
-    return subprocess.run([*command, case.script], cwd=ROOT, input=case.stdin, encoding="utf-8",
+    if case.check_only:
+        command.append("--check")
+    if case.stats is not None:
+        command.append("--stats")
+    return subprocess.run([*command, case.script], cwd=cwd, input=case.stdin, encoding="utf-8",
                           capture_output=True, timeout=150, env=os.environ | case.env)
 
 
-def check(case):
-    result = run(case)
+def check(case, cwd=ROOT):
+    result = run(case, cwd)
     lines = []
     metrics = {}
     for line in result.stderr.splitlines():
@@ -55,7 +63,11 @@ def check(case):
                              and Path(match[2]).as_posix() == Path(case.script).as_posix()
                              and (case.site is None or (int(match[3]), int(match[4])) == case.site))
     else:
-        diagnostic_ok = not lines
+        diagnostic_ok = lines == [
+            f"stats {label} calls={calls} cpp_hits={hits} overflow_fallbacks={overflow} "
+            f"unavailable_fallbacks={unavailable} cache_hit={cached} compiled={compiled}"
+            for label, calls, hits, overflow, unavailable, cached, compiled in (case.stats or ())
+        ]
     if (result.returncode == expected_exit and result.stdout == case.stdout
             and diagnostic_ok and metrics == (case.profile or {})):
         return True
@@ -70,15 +82,16 @@ def fixture(name, **settings):
 
 STATIC = {
     "E_SYNTAX": ("no_separator", "invalid_target", "unknown_escape", "eof_syntax",
-                 "chain_comparison", "extra_end"),
-    "E_UNDECLARED": ("scope", "unknown_callable"),
-    "E_REDECLARED": ("duplicate_binding", "duplicate_field"),
-    "E_TYPE_MISMATCH": ("annotated_bool", "when_type", "while_type", "none_binding", "array_condition"),
+                 "chain_comparison", "extra_end", "named_order", "named_builtin", "named_task"),
+    "E_UNDECLARED": ("scope", "unknown_callable", "named_unknown", "default_unknown"),
+    "E_REDECLARED": ("duplicate_binding", "duplicate_field", "named_duplicate", "named_overlap"),
+    "E_TYPE_MISMATCH": ("annotated_bool", "when_type", "while_type", "none_binding", "array_condition",
+                        "default_type"),
     "E_IMMUTABLE_VAR": ("let_write", "let_mut", "for_immutable"),
     "E_READONLY_PARAM": ("readonly_field", "readonly_forward", "readonly_pop"),
     "E_MUT_MISMATCH": ("missing_mut", "unexpected_mut"),
-    "E_ARG_COUNT": ("arg_count",),
-    "E_GLOBAL_VAR": ("global_var",),
+    "E_ARG_COUNT": ("arg_count", "named_missing", "named_excess"),
+    "E_GLOBAL_VAR": ("global_var", "default_var"),
     "E_CONTROL_FLOW": ("outside_return", "break_outside", "continue_outside"),
     "E_MISSING_RETURN": ("missing_result", "compute_fallthrough", "typed_forever"),
     "E_RETURN_TYPE": ("return_value_none_contract", "return_bare_concrete", "return_explicit_none"),
@@ -86,20 +99,25 @@ STATIC = {
         "compute_external", "compute_global_write", "compute_io", "compute_other_task",
         "compute_param_write", "compute_bad_result", "compute_missing_annotation", "compute_mut",
         "compute_local_type", "compute_bool_condition", "compute_alias_write", "compute_untyped_array",
-        "compute_missing_result_annotation",
+        "compute_missing_result_annotation", "compute_parse_int", "compute_trim", "compute_split",
+        "compute_slice", "compute_contains", "compute_record",
     ),
 }
 RUNTIME = {
     "E_STRICT_BOOL": ("not_type", "and_type", "or_type", "while_dynamic_type"),
     "E_RUNTIME_TYPE": ("annotated_update", "field_type", "constructor_type", "result_type",
-                       "arg_type", "none_dynamic", "compute_array_type", "compute_array_late_change"),
+                       "arg_type", "none_dynamic", "compute_array_type", "compute_array_late_change",
+                       "parse_nonnull", "default_dynamic"),
+    "E_UNDECLARED": ("default_early",),
     "E_INDEX_OOB": ("index_negative", "index_end", "pop_empty"),
-    "E_INVALID_ARG": ("index_bool", "string_write", "invalid_decimal"),
+    "E_INVALID_ARG": ("index_bool", "string_write", "invalid_decimal", "parse_type",
+                      "slice_bool", "contains_type"),
     "E_INVALID_OP": ("invalid_equality",),
     "E_DIV_ZERO": ("divide_zero",),
     "E_READONLY_VIEW": ("readonly_alias", "readonly_return", "readonly_container",
-                        "let_alias", "readonly_alias_mut"),
-    "E_ARRAY_ELEM_TYPE": ("array_element_type",),
+                        "let_alias", "readonly_alias_mut", "slice_nested", "slice_existing",
+                        "default_readonly"),
+    "E_ARRAY_ELEM_TYPE": ("array_element_type", "split_empty_type", "slice_empty_type", "default_typed"),
     "E_ASSERT_FAIL": ("clock_assert",),
 }
 SITES = {"unknown_escape": (1, 9), "let_write": (3, 1), "outside_return": (1, 1)}
@@ -150,6 +168,24 @@ def compute_cases(engine):
                       profile={task: (1, hits, retries)} if native else None)
 
 
+STATS_OUTPUT = "input\n2\n3\n9223372036854775808\n9223372036854775809\n9223372036854775808\n"
+
+
+def cache_checks():
+    # A fresh package copy gives both subprocesses the same private build/jit.
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        shutil.copytree(ROOT / "mhx", root / "mhx", ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(ROOT / "native", root / "native")
+        for cached, compiled in ((0, 1), (1, 0)):
+            case = Case(str(ROOT / "tests/stats.mhx"), STATS_OUTPUT, "input\n", engine="native",
+                        profile={"run": (1, 0, 0), "alpha": (1, 0, 1), "total": (4, 2, 2)},
+                        stats=(("task alpha", 1, 0, 1, 0, 0, 0),
+                               ("task total", 4, 2, 2, 0, cached, compiled),
+                               ("total", 5, 2, 3, 0, cached, compiled)))
+            yield check(case, root)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--require-native", action="store_true")
@@ -157,6 +193,19 @@ def main():
     missing = {"CXX": str(ROOT / "build" / "missing-mhx-compiler")}
     cases = [
         Case("examples/hello.mhx", "Hello, MHX!\n"),
+        Case("examples/commands.mhx", "move 3 -4\n", "  move   +3 -4\n"),
+        Case("examples/commands.mhx", "invalid coordinates\n", "jump 1 ?\n"),
+        fixture("text_arrays", stdout="text and arrays ok\n"),
+        fixture("defaults", stdout="1\n2\n3\n4\nOrder{a: 3, b: 2, c: 4, d: 1}\ndefaults ok\n"),
+        fixture("stats", engine="native", env=missing, check_only=True, stats=(), profile={}),
+        fixture("default_type", check_only=True, error=("StaticError", "E_TYPE_MISMATCH")),
+        fixture("eof_syntax", check_only=True, error=("StaticError", "E_SYNTAX")),
+        fixture("missing_file", check_only=True, error=("RuntimeError", "E_INVALID_ARG"), site=(1, 1)),
+        fixture("stats", stdout=STATS_OUTPUT, stdin="input\n",
+                stats=(("task alpha", 1, 0, 0, 0, 0, 0), ("task inc", 4, 0, 0, 0, 0, 0),
+                       ("task total", 4, 0, 0, 0, 0, 0), ("total", 9, 0, 0, 0, 0, 0))),
+        fixture("empty", stats=(("total", 0, 0, 0, 0, 0, 0),)),
+        fixture("compute_zero", stats=(), error=("RuntimeError", "E_DIV_ZERO")),
         Case("examples/player.mhx", "小明 HP=60\n", "小明\n"),
         Case("examples/player.mhx", " HP=60\n", "\n"),
         Case("examples/player.mhx", "Lin HP=60\n", "Lin"),
@@ -168,7 +217,8 @@ def main():
         fixture("records", stdout="9\ntrue\nok\ntrue\nfalse\n"),
         fixture("contracts", stdout="contracts ok\n"),
         fixture("compute_array_alias", engine="auto", env=missing, stdout="2\n",
-                profile={"f": (1, 0, 0)}),
+                profile={"f": (1, 0, 0)},
+                stats=(("task f", 1, 0, 0, 1, 0, 0), ("total", 1, 0, 0, 1, 0, 0))),
         fixture("compute_array_alias", engine="native", env=missing, unavailable=True),
         Case("apps/sokoban/main.mhx", stdin=(ROOT / "tests/sokoban-demo.in").read_text(encoding="utf-8"),
              stdout=(ROOT / "tests/sokoban-demo.out").read_text(encoding="utf-8")),
@@ -185,6 +235,8 @@ def main():
     else:
         print(f"Native validation unavailable: {probe.stderr.strip()}", file=sys.stderr)
     results = [check(case) for case in cases]
+    if native:
+        results.extend(cache_checks())
     print(f"{sum(results)}/{len(results)} black-box cases passed"
           + ("" if native else " (native cases skipped)"))
     return int(not all(results) or (args.require_native and not native)

@@ -1,5 +1,6 @@
 """The general evaluator, with exact integers and transitive read-only views."""
 
+from copy import deepcopy
 from dataclasses import dataclass
 import operator
 import random
@@ -176,18 +177,26 @@ class ContinueLoop(Exception):
 class Stats:
     calls: int = 0
     time_ns: int = 0
-    native: int = 0
-    fallback: int = 0
+    cpp_hits: int = 0
+    overflow_fallbacks: int = 0
+    unavailable_fallbacks: int = 0
+    cache_hit: int = 0
+    compiled: int = 0
+
+
+STAT_FIELDS = ("calls", "cpp_hits", "overflow_fallbacks", "unavailable_fallbacks",
+               "cache_hit", "compiled")
 
 
 class Interpreter:
-    def __init__(self, checker, stdin, stdout, *, backend=None, profile=False):
+    def __init__(self, checker, stdin, stdout, *, backend=None, profile=False, stats=False):
         self.checker = checker
         self.stdin = stdin
         self.stdout = stdout
         self.globals = {}
         self.backend = backend
-        self.stats = {} if profile else None
+        self.profile = profile
+        self.stats = {} if profile or stats else None
         self.replaying = False
 
     def run(self):
@@ -365,34 +374,48 @@ class Interpreter:
             values.append(writable(value, arg.site) if arg.mutable else value)
         task = self.checker.tasks.get(name)
         record = self.checker.records.get(name)
-        if task is not None or record is not None:
-            params = task.params if task else record.fields
-            for index, (param, arg) in enumerate(zip(params, node.args)):
+        if task is not None:
+            for index, (param, arg) in enumerate(zip(task.params, node.args)):
                 values[index] = conform(values[index], type_of(param.annotation), arg.site,
-                                        copy_dynamic=bool(task and task.compute))
-            if task:
-                return self.invoke(task, values)
-            return RecordValue(name, dict(zip((field.name for field in params), values)))
+                                        copy_dynamic=task.compute)
+            return self.invoke(task, values)
+        if record is not None:
+            indices = self.checker.constructor_args[node]
+            fields = {}
+            for field in record.fields:
+                if field.name in indices:
+                    index = indices[field.name]
+                    value, site = values[index], node.args[index].site
+                else:
+                    # Unlike clone(), preserve read-only edges, even inside cycles.
+                    value = deepcopy(self.evaluate(field.default, {}))
+                    site = field.default.site
+                fields[field.name] = conform(value, type_of(field.annotation), site)
+            return RecordValue(name, fields)
         return self.builtin(name, values, node.site)
 
     def invoke(self, task, values):
         if self.replaying:
             return self.invoke_tree(task, values)
-        stats = self.stats.setdefault(task.name, Stats()) if self.stats is not None else None
-        if stats is not None:
+        stats = None
+        if self.stats is not None and (task.compute or self.profile):
+            stats = self.stats.setdefault(task.name, Stats())
             stats.calls += 1
+        if self.profile:
             start = perf_counter_ns()
         try:
             if task.compute and self.backend is not None:
-                result = self.backend.run(task, values)
+                result = self.backend.run(task, values, stats)
                 if result is UNAVAILABLE:
+                    if stats is not None:
+                        stats.unavailable_fallbacks += 1
                     return self.invoke_tree(task, values)
                 if result is not RETRY:
                     if stats is not None:
-                        stats.native += 1
+                        stats.cpp_hits += 1
                     return result
                 if stats is not None:
-                    stats.fallback += 1
+                    stats.overflow_fallbacks += 1
                 self.replaying = True
                 try:
                     return self.invoke_tree(task, values)
@@ -400,7 +423,7 @@ class Interpreter:
                     self.replaying = False
             return self.invoke_tree(task, values)
         finally:
-            if stats is not None:
+            if self.profile:
                 stats.time_ns += perf_counter_ns() - start
 
     def invoke_tree(self, task, values):
@@ -419,10 +442,20 @@ class Interpreter:
         return None
 
     def report_profile(self, out):
-        if self.stats is not None:
+        if self.profile:
             for name, stats in sorted(self.stats.items()):
                 print(f"profile {name} calls={stats.calls} time_ms={stats.time_ns / 1_000_000:.3f} "
-                      f"native={stats.native} fallback={stats.fallback}", file=out)
+                      f"native={stats.cpp_hits} fallback={stats.overflow_fallbacks}", file=out)
+
+    def report_stats(self, out):
+        totals = dict.fromkeys(STAT_FIELDS, 0)
+        for name, stats in sorted(self.stats.items()):
+            if self.checker.tasks[name].compute:
+                counts = {key: getattr(stats, key) for key in STAT_FIELDS}
+                for key, count in counts.items():
+                    totals[key] += count
+                print("stats task", name, *(f"{k}={v}" for k, v in counts.items()), file=out)
+        print("stats total", *(f"{k}={v}" for k, v in totals.items()), file=out)
 
     def builtin(self, name, values, site):
         match name:
@@ -432,11 +465,41 @@ class Interpreter:
                 print(display(values[0]), file=self.stdout)
             case "str":
                 return display(values[0])
-            case "int":
+            case "int" | "parse_int":
                 text = require(values[0], str, site).strip()
                 if not re.fullmatch(r"[+-]?[0-9]+", text):
+                    if name == "parse_int":
+                        return None
                     raise s.Error(site, "E_INVALID_ARG", "invalid decimal integer")
-                return int(text)
+                try:
+                    return int(text)
+                except ValueError:
+                    # Embedded interpreters may keep Python's decimal digit limit.
+                    from decimal import Decimal
+                    return int(Decimal(text))
+            case "trim":
+                return require(values[0], str, site).strip(" \t\r\n")
+            case "split":
+                text, sep = (require(value, str, site) for value in values)
+                return TypedArray(text.split(sep or None), "str")
+            case "slice":
+                value = values[0]
+                start, end = (max(0, require(bound, int, site)) for bound in values[1:])
+                if type(value) is str:
+                    return value[start:end]
+                array = get_array(value, site)
+                items = array.items[start:end]
+                if isinstance(value, ReadOnlyView):
+                    items = [view(item) for item in items]
+                return TypedArray(items, array.element)
+            case "contains":
+                value, item = values
+                if type(value) is str:
+                    return require(item, str, site) in value
+                array = get_array(value, site)
+                return type(item) in SCALARS and any(
+                    type(entry) is type(item) and entry == item for entry in array.items
+                )
             case "len":
                 value = values[0]
                 return len(value) if type(value) is str else len(get_array(value, site).items)

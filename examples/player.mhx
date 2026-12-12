@@ -1,13 +1,13 @@
 record Player {
     name: str
-    hp: int
+    hp: int = 50
 }
 
 task heal(mut player: Player, amount: int) do
     player.hp += amount
 end
 
-var player = Player(read(), 50)
+var player = Player(name: read())
 when not player.hp >= 60 do
     heal(mut player, 10)
 end

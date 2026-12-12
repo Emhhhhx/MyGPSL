@@ -1,0 +1,4 @@
+record Item { tags: str[] }
+let source = [Item([])]
+var a = slice(source, 0, 1)
+push(mut a[0].tags, "x")

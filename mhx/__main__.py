@@ -20,7 +20,10 @@ def diagnostic(path, error):
 def main():
     parser = argparse.ArgumentParser(prog="python -m mhx")
     parser.add_argument("--engine", choices=("auto", "interp", "native"), default="auto")
-    parser.add_argument("--profile", action="store_true")
+    parser.add_argument("--profile", action="store_true", help="report task timings and native calls")
+    parser.add_argument("--check", action="store_true", help="check syntax and static rules, then exit")
+    parser.add_argument("--stats", action="store_true",
+                        help="report compute calls, fallbacks and cache activity on success")
     parser.add_argument("script", type=Path)
     args = parser.parse_args()
     sys.set_int_max_str_digits(0)
@@ -31,8 +34,11 @@ def main():
     try:
         source = args.script.read_text(encoding="utf-8")
         checked = Checker(Parser(source).program())
+        if args.check:
+            return 0
         backend = None if args.engine == "interp" else Backend(checked, required=args.engine == "native")
-        machine = Interpreter(checked, sys.stdin, sys.stdout, backend=backend, profile=args.profile)
+        machine = Interpreter(checked, sys.stdin, sys.stdout, backend=backend,
+                              profile=args.profile, stats=args.stats)
         machine.run()
     except NativeUnavailable as error:
         print(f"MHX native backend unavailable: {error}", file=sys.stderr)
@@ -46,6 +52,8 @@ def main():
     finally:
         if machine is not None:
             machine.report_profile(sys.stderr)
+    if args.stats:
+        machine.report_stats(sys.stderr)
     return 0
 
 

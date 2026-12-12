@@ -1,0 +1,1 @@
+compute task bad(xs: int[]) -> none do parse_int("1") end

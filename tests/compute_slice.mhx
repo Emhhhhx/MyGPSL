@@ -1,0 +1,1 @@
+compute task bad(xs: int[]) -> none do slice(xs, 0, 1) end

@@ -1,0 +1,12 @@
+compute task inc(n: int) -> int do return n + 1 end
+compute task total(n: int) -> int do return inc(n) end
+compute task alpha(n: int) -> int do return n end
+task run() do
+    print(read())
+    print(total(1))
+    print(total(2))
+    print(total(9223372036854775807))
+    print(total(9223372036854775808))
+    print(alpha(9223372036854775808))
+end
+run()

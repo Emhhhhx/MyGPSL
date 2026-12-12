@@ -313,7 +313,7 @@ class Backend:
         self.libraries = {}
         self.failures = {}
 
-    def build(self, task):
+    def build(self, task, stats=None):
         compiler = os.environ.get("CXX") or next(
             (path for name in ("g++", "clang++", "c++") if (path := shutil.which(name))), None
         )
@@ -337,7 +337,8 @@ class Backend:
         key = hashlib.sha256(repr(identity).encode() + b"\0" + source).hexdigest()
         CACHE.mkdir(parents=True, exist_ok=True)
         path = CACHE / (key + suffix)
-        if not path.is_file():
+        cached = path.is_file()
+        if not cached:
             with TemporaryDirectory(dir=CACHE) as directory:
                 cpp = Path(directory) / "entry.cpp"
                 image = Path(directory) / path.name
@@ -347,6 +348,8 @@ class Backend:
                 if compilation.returncode:
                     message = compilation.stderr.decode("utf-8", errors="replace").strip()
                     raise NativeUnavailable(message or f"compiler exited with {compilation.returncode}")
+                if stats is not None:
+                    stats.compiled += 1
                 try:
                     os.link(image, path)
                 except FileExistsError:
@@ -357,9 +360,12 @@ class Backend:
                     except PermissionError:
                         if not path.is_file():
                             raise
-        return Library(path)
+        library = Library(path)
+        if cached and stats is not None:
+            stats.cache_hit += 1
+        return library
 
-    def run(self, task, values):
+    def run(self, task, values, stats=None):
         args = (Argument * len(values))()
         storage = []
         for index, (value, param) in enumerate(zip(values, task.params)):
@@ -378,7 +384,7 @@ class Backend:
                 args[index].scalar = value
         if task.name not in self.libraries and task.name not in self.failures:
             try:
-                self.libraries[task.name] = self.build(task)
+                self.libraries[task.name] = self.build(task, stats)
             except (NativeUnavailable, OSError, AttributeError, subprocess.TimeoutExpired) as error:
                 self.failures[task.name] = error
         if task.name in self.libraries:

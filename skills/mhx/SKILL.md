@@ -10,14 +10,21 @@ description: 编写、运行和调试 MHX v0.3 程序，处理严格类型、只
 | 操作 | 写法 |
 | --- | --- |
 | 声明与更新 | `let` 深度只读，`var` 可重绑和修改可写对象。用 `=`、`+=`、`-=` 更新。 |
-| 结构与流程 | `record Player { name: str, hp: int }`。函数、循环、条件分支用 `do … end`，分支可以有 `elif` 与 `else`。 |
+| 结构与流程 | `record Player { name: str, hp: int = 100, tags: str[] = [] }`。函数、循环、条件分支用 `do … end`，分支可以有 `elif` 与 `else`。 |
 | 遍历 | `for x in range(start, end) do … end`，上界不含在内。迭代变量为 `let`。 |
 | 返回 | 省略返回类型等同于 `-> none`。具体类型需要覆盖所有可达的退出路径。裸 `return` 与表达式用换行或分号隔开。 |
 | 权限 | 形参和实参均写 `mut` 才可经该参数修改对象。非 `mut` 参数和 `let` 的嵌套访问保持只读。用 `clone()` 取得独立可修改副本。 |
 | 数组 | `var xs: int[] = []` 从空数组开始定型。用 `push(mut xs, 1)` 或 `xs[0] = 2` 写入。 |
 | 运算 | `//` 向零截断，`%` 与被除数同号。严格使用布尔值。优先级依次为比较、`not`、`and`、`or`。 |
-| 输入输出 | `read()` 返回文本，输入结束返回空串。用 `int()` 和 `str()` 显式转换，`print()` 换行。 |
+| 输入输出 | `read()` 返回文本，输入结束返回空串。`int(s)` 与 `parse_int(s)` 均要求字符串，去首尾空白后接受可选正负号和 ASCII 十进制数字。非法文本前者报错，后者返回 `none`，先判空再写入具体类型。 |
+| 文本 | `trim(s)` 去除两端空格、`\t`、`\r`、`\n`。`split(s, "")` 按连续空白分词，`split(s, ",")` 精确切分并保留空字段。空结果也为 `str[]`。 |
+| 切片 | `slice(x, start, end)` 将整数边界截到 `[0, len(x)]`，取左闭右开的字符或元素。数组浅复制保留元素类型，外层可写，从只读视图取出的复合元素及原有只读元素仍只读。 |
+| 查找 | `contains(text, part)` 判断子串。`contains(xs, item)` 跳过复合元素和异类型标量，可查 `none`。`bool` 与 `int` 分开匹配。 |
 | 计算 | `compute task` 显式标注参数、返回类型。允许数组、整数和布尔运算，纯内置调用限于 `len`、`range`、`buffer`。计算返回的数组按值交付。 |
+
+只有 `record` 接受具名参数，例如 `Player("小明", tags: ["A"])`、`Player(hp: 90, name: "小明")`。位置参数在前，具名参数顺序不限，字段不可重复或漏传必填项。显式参数从左到右求值并保留引用。缺省项按字段顺序在文件作用域独立求值，只能读取已初始化的顶层 `let`。复合默认结果先深拷贝再定型，保留已有只读权限。所有默认表达式都会预检。
+
+在普通代码中完成字符串处理、`parse_int`、`slice`、`contains` 和记录构造，再将计算所需的类型传入 `compute task`。参见 [命令解析示例](../../examples/commands.mhx)。
 
 ```mhx
 record Counter { value: int }
@@ -34,6 +41,8 @@ print(str(counter.value))
 ```
 
 ## 排错
+
+先运行 `python -m mhx --check <file.mhx>`。此模式不执行、不读输入、不编译，也不输出统计。用 `python -m mhx --stats --profile <file.mhx>` 执行并查看 `stderr`。正常结束后的 `stats task` 行按名称排序，`stats total` 为总计。`calls` 排除原生内部互调和溢出重算内部调用。`cpp_hits` 表示交付成功，`overflow_fallbacks` 与 `unavailable_fallbacks` 分别表示整数越界重算和自动降级。`cache_hit` 与 `compiled` 只计磁盘加载成功和本进程编译成功，进程内复用不计。
 
 1. 从诊断中的文件、行、列定位表达式，修复后用相同输入重跑。
 2. `E_IMMUTABLE_VAR` 检查 `let` 或迭代变量，`E_READONLY_PARAM` 检查形参。若绑定可写但持有只读视图，`E_READONLY_VIEW` 表明修改前需要合适的可写入口或 `clone()`。

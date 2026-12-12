@@ -1,0 +1,2 @@
+record R { a: int, b: int = 0 }
+R(b: 1)

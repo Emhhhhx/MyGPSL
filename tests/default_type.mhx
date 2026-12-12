@@ -1,0 +1,2 @@
+record R { a: str[] = [1] }
+R(a: [])

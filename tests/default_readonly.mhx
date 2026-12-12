@@ -1,0 +1,4 @@
+let ro = [1]
+record R { a: any[] = [ro] }
+var r = R()
+r.a[0][0] = 2

@@ -1,0 +1,16 @@
+# Try a line such as "move 3 -4".
+record Command { name: str, args: str[] = [] }
+
+let words = split(trim(read()), "")
+when len(words) == 3 and contains(["move", "jump"], words[0]) do
+    let command = Command(words[0], args: slice(words, 1, len(words)))
+    let x = parse_int(command.args[0])
+    let y = parse_int(command.args[1])
+    when x != none and y != none do
+        print(command.name + " " + str(x) + " " + str(y))
+    else
+        print("invalid coordinates")
+    end
+else
+    print("expected move or jump and two coordinates")
+end

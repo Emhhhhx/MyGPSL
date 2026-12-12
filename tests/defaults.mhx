@@ -1,0 +1,31 @@
+record Player { name: str, hp: int = 100, score: int = 0, tags: str[] = [] }
+var a = Player("A", 80, 10)
+var b = Player(score: 7, name: "B")
+var c = Player("C", score: 8)
+push(mut a.tags, "first")
+assert(a.hp == 80 and b.name == "B" and b.hp == 100 and b.score == 7, "fields")
+assert(len(b.tags) == 0 and c.hp == 100 and c.score == 8, "isolated defaults")
+var tags = []
+var d = Player("D", tags: tags)
+push(mut d.tags, "explicit")
+assert(len(tags) == 1, "explicit argument alias")
+
+task mark(n: int) -> int do
+    print(n)
+    return n
+end
+record Order { a: int = mark(seed), b: int, c: int = mark(4), d: int = mark(99) }
+let seed = 3
+task build(seed: int) -> Order do
+    return Order(d: mark(1), b: mark(2))
+end
+print(build(100))
+
+var backing = []
+let shared = backing
+task get() -> any[] do return shared end
+record Snapshot { values: str[] = get() }
+var saved = Snapshot()
+push(mut backing, 1)
+assert(len(saved.values) == 0, "copy before applying the field type")
+print("defaults ok")

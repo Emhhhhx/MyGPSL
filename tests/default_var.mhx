@@ -1,0 +1,2 @@
+var n = 1
+record R { x: int = n }

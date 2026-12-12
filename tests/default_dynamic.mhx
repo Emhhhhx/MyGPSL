@@ -1,0 +1,2 @@
+record R { n: int = parse_int("x") }
+R()

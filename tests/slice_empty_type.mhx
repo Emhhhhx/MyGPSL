@@ -1,0 +1,3 @@
+let src: int[] = [1]
+var a = slice(src, 1, 0)
+push(mut a, false)

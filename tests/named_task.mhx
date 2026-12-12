@@ -1,0 +1,2 @@
+task f(x) do end
+f(x: 0)
