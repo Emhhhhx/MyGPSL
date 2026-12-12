@@ -50,7 +50,8 @@ def inspect_compute(checked, emit_cpp):
 def main():
     parser = argparse.ArgumentParser(
         prog="python -m mhx",
-        epilog='At EOF read_line() returns none and read() returns "". Both return "" for an empty line.',
+        epilog='read_line() returns str? and parse_int() returns int?. Use ?? for a fallback. '
+               'At EOF read_line() returns none and read() returns "". Both return "" for an empty line.',
     )
     parser.add_argument("--engine", choices=("auto", "interp", "native"), default="auto")
     parser.add_argument("--profile", action="store_true", help="report task timings and native calls")

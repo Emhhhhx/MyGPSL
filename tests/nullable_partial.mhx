@@ -1,0 +1,6 @@
+task f(n: int?, flag: bool) -> int do
+    when n == none do
+        when flag do return 0 end
+    end
+    return n + 1
+end

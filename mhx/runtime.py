@@ -8,7 +8,7 @@ import re
 from time import monotonic_ns, perf_counter_ns
 
 from . import syntax as s
-from .checker import SCALARS, is_array, result_of, type_of
+from .checker import SCALARS, is_array, is_nullable, non_nullable, result_of, type_of
 
 
 @dataclass(eq=False)
@@ -73,6 +73,10 @@ def require(value, expected, site, code="E_INVALID_ARG"):
 
 
 def conform(value, annotation, site, *, copy_dynamic=False):
+    if is_nullable(annotation):
+        if value is None:
+            return None
+        annotation = non_nullable(annotation)
     if annotation is None or value_type(value) == annotation:
         return value
     array = unwrap(value)
@@ -371,6 +375,16 @@ class Interpreter:
                     return not self.condition(node.value, local)
                 return -require(self.evaluate(node.value, local), int, node.site, "E_INVALID_OP")
             case s.Binary():
+                if node.op == "??":
+                    left = self.evaluate(node.left, local)
+                    if left is not None:
+                        return left
+                    fallback = self.evaluate(node.right, local)
+                    # A known T? constrains a dynamic fallback, including array literals.
+                    contract = self.checker.types[node.left]
+                    if is_nullable(contract):
+                        return conform(fallback, contract, node.right.site)
+                    return fallback
                 if node.op == "and":
                     return self.condition(node.left, local) and self.condition(node.right, local)
                 if node.op == "or":

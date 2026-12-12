@@ -1,0 +1,4 @@
+task edit(xs: int[]?) do
+    when xs == none do return end
+    push(mut xs, 2)
+end

@@ -1,0 +1,2 @@
+var xs: int[] = []
+push(mut xs, parse_int("1"))

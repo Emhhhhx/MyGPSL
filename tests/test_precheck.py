@@ -45,10 +45,10 @@ class LineInput(unittest.TestCase):
         self.assert_cli("tests/eof_input.mhx", "one\rtwo\r\n",
                         "one\n" if sys.platform == "win32" else "one\rtwo\n")
 
-    def test_static_unknown_is_distinct_from_none(self):
-        checked = check('let a = read_line(); let b = parse_int("1"); let c = none; let d = read()')
+    def test_nullable_results_are_distinct_from_unknown_and_none(self):
+        checked = check('let a = read_line(); let b = parse_int("1"); let c = none; let d = read(); var e = a')
         self.assertEqual([checked.symbols[n].type for n in checked.statements],
-                         [None, None, "none", "str"])
+                         ["str?", "int?", "none", "str", None])
 
 
 class Precheck(unittest.TestCase):
@@ -118,10 +118,10 @@ class Precheck(unittest.TestCase):
         for code, source in (
             ("E_RUNTIME_TYPE", "record P { hp: int }; var x = false; P(x)"),
             ("E_RUNTIME_TYPE", "task f(x) -> int do return x end; f(false)"),
-            ("E_RUNTIME_TYPE", "task f() do return read_line() end; f()"),
-            ("E_RUNTIME_TYPE", 'record R { n: int }; R(parse_int("bad"))'),
+            ("E_RUNTIME_TYPE", "task f() do var v = read_line(); return v end; f()"),
+            ("E_RUNTIME_TYPE", 'record R { n: int }; var v = parse_int("bad"); R(v)'),
             ("E_ARRAY_ELEM_TYPE", 'var v = "x"; var xs: int[] = []; push(mut xs, v)'),
-            ("E_ARRAY_ELEM_TYPE", "var xs: int[] = [1]; xs[0] = read_line()"),
+            ("E_ARRAY_ELEM_TYPE", "var xs: int[] = [1]; var v = read_line(); xs[0] = v"),
             ("E_INVALID_ARG", "record P { hp: int }; var p = P(1); p.bad = 0"),
             ("E_INVALID_OP", "var flag = true; flag += 1"),
             ("E_INVALID_OP", "var flag = true; -flag"),

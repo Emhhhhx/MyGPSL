@@ -88,11 +88,11 @@ def lex(source):
                 yield Token(site, "integer", int(match[0]))
                 continue
             pair = line[pos:pos + 2]
-            if pair in {"->", "==", "!=", "<=", ">=", "+=", "-=", "//"}:
+            if pair in {"->", "==", "!=", "<=", ">=", "+=", "-=", "//", "??"}:
                 pos += 2
                 yield Token(site, pair, pair)
                 continue
-            if char not in "{}()[]:,.=+-*%<>":
+            if char not in "{}()[]:,.=+-*%<>?":
                 syntax_error(site, f"unexpected character {char!r}")
             if char in CLOSERS:
                 delimiters.append(CLOSERS[char])
@@ -336,7 +336,11 @@ class Parser:
             self.fail("expected a type name")
         if self.take("["):
             self.expect("]")
-            return Token(token.site, "type", token.value + "[]")
+            token = Token(token.site, "type", token.value + "[]")
+        if marker := self.take("?"):
+            if token.value == "none":
+                syntax_error(marker.site, "none cannot be nullable")
+            return Token(token.site, "type", token.value + "?")
         return token
 
     def parameter(self, field=False):
@@ -421,11 +425,17 @@ class Parser:
         return self.comparison()
 
     def comparison(self):
-        left = self.sum()
+        left = self.coalesce()
         if token := self.take(*COMPARISONS):
-            left = Binary(token.site, token.kind, left, self.sum())
+            left = Binary(token.site, token.kind, left, self.coalesce())
             if self.current.kind in COMPARISONS:
                 self.fail("chained comparisons are not supported")
+        return left
+
+    def coalesce(self):
+        left = self.sum()
+        if token := self.take("??"):
+            return Binary(token.site, token.kind, left, self.coalesce())
         return left
 
     def sum(self):

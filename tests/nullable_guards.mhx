@@ -1,0 +1,15 @@
+task sum_lines() -> int do
+    var total: int = 0
+    while true do
+        let line = read_line()
+        when line == none do break end
+        let n = parse_int(line)
+        when none == n do continue end
+        total += n
+    end
+    return total
+end
+let x: int? = 3
+when x != none do print(x + 1) end
+when x == none do print("empty") else print(x * 2) end
+print(sum_lines())

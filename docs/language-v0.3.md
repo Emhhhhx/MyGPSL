@@ -26,9 +26,32 @@
 *   **`bool`**：仅包含字面量 `true` 与 `false`。与 `int` 完全独立，严禁隐式互换。
 *   **`none`**：空值类型，唯一字面量为 `none`。
     *   用于无返回值 `task` 的默认返回结果，也可用于初始化无类型动态变量（如 `var res = none`）、判等（`x == none`）或输出（`print(none)`）。
-    *   **非空安全边界**：`none` **不能**赋值给带具体类型的变量、字段或参数（如 `var s: str = none` 报错）。
+    *   **非空安全边界**：`none` 不能赋给声明为非空类型的变量、字段或参数。`var s: str = none` 报错，`var s: str? = none` 合法。
 
-### 2. 枚举标量
+### 2. 可空类型与收窄
+
+`T?` 接受非空的 `T`、`none` 或同类型的 `T?`。适用于普通变量、非 `mut` 形参、任务返回值、记录字段和默认值。`int?`、`str?`、`bool?`、`Player?`、`GameResult?` 和 `int[]?` 都是合法类型。`T[]?` 的问号只修饰数组整体，非空数组仍遵守原有的定型、元素、别名和只读规则。禁止 `int??`、`none?`、`int?[]` 和 `mut p: Player?`。不同底层类型的可空值不能隐式互转。
+
+未解包的 `T?` 不能直接写入要求非空值的变量、字段、定型数组或返回位置，也不能用于需要非空值的参数、算术、负号、大小比较、布尔条件、字段访问、下标、索引目标及遍历。预检统一报 `E_NULLABLE_USE`。`print`、`str`、无类型普通形参及动态数组仍可接收空值。动态未知值进入 `T?` 时，运行时只接受 `none` 或符合底层类型的值，否则报 `E_RUNTIME_TYPE`。
+
+`==` 和 `!=` 可在任一侧使用 `none` 判空。`int`、`bool`、`str` 和同一种枚举支持 `T?` 与 `T` 或 `T?` 判等。可空数组和记录只能与 `none` 判空。下例中 `x` 在守卫之后具有静态类型 `int`。
+
+```mhx
+task increment(x: int?) -> int do
+    when x == none do return 0 end
+    return x + 1
+end
+let score = parse_int(read())
+print(increment(score))
+```
+
+仅文件级或块级 `let` 与非 `mut` 形参参与收窄。只识别名称与字面量 `none` 的直接比较，左右顺序均可。
+
+- `when x != none` 的真分支、`when x == none` 的假分支中，`x` 收窄为 `T`。
+- 空值路径必然通过 `return` 或循环中合法的 `break`、`continue` 退出时，后续同一作用域内可以按 `T` 使用。仍有空值路径可到达下一条语句时，恢复原类型。
+- 收窄不改变只读权限，不影响同名的新绑定或其他任务。`var`（包括已标注的变量）、字段、数组元素、调用和复合条件不自动收窄。需要时先用 `let` 保存结果或用 `??` 指定回退值。
+
+### 3. 枚举标量
 
 ```mhx
 enum GameResult { Quit, Restart, Won, Menu }
@@ -51,14 +74,14 @@ print(history[0])  # GameResult.Won
 
 枚举可用于普通变量、形参、返回值、记录字段和默认值，以及上述位置的数组元素类型。包含枚举的数组和记录沿用传递式只读、显式传参和默认值隔离规则。`clone` 可以复制含枚举的复合对象，直接传入枚举标量仍报 `E_INVALID_ARG`。
 
-### 3. 复合类型
+### 4. 复合类型
 
 *   **动态数组（`any[]`）与定型数组（`T[]`）**：有序可变序列，下标从 `0` 开始。
     *   无类型标注的字面量（如 `var a = [1, "hi"]`、`var empty = []`）创建动态数组 `any[]`。
     *   标注了元素类型的声明（如 `var a: int[] = [1, 2]`、`var empty: int[] = []`）或通过 `buffer(size, init)` 创建的数组为定型数组 `T[]`，运行时持续约束写入元素的类型。
 *   **记录（`record`）**：固定字段的具名复合类型。每个字段必须声明类型，可以提供默认表达式。运行时不能增删字段。
 
-### 4. 记录构造与默认值
+### 5. 记录构造与默认值
 
 ```mhx
 record Player { name: str, hp: int = 100, score: int = 0, tags: str[] = [] }
@@ -119,12 +142,12 @@ MHX 将变量声明与函数参数统一在同一套**传递式深度只读（Tr
 ### 2. 裸 `return` 边界与 `-> none` 契约
 
 *   **同行绑定原则**：`return` 与其返回值表达式必须位于**同一逻辑行**。解析器读到 `return` 后立即前瞻下一个非空白 Token：
-    *   若为 `SEP`（`NEWLINE` 或 `;`）、`elif`、`else` 或 `end`，立即归约为**裸 `return`**（等价于 `return none`），不会吞并下一行表达式；
+    *   若为 `SEP`（`NEWLINE` 或 `;`）、`elif`、`else` 或 `end`，立即归约为**裸 `return`**，不会吞并下一行表达式。
     *   否则在同一逻辑行内解析 `Expr`（需跨行返回长表达式时，用圆括号 `return (\n ... \n)` 包裹）。
 *   **返回类型匹配规则**：
     *   函数省略 `-> Type` 等价于显式声明 `-> none`。
     *   返回类型为 `-> none` 时，允许执行至 `end` 隐式返回 `none`，允许裸 `return` 或 `return none`。已知非 `none` 的返回值静态报 `E_RETURN_TYPE`。
-    *   返回类型为具体类型 `-> T`（`T` 非 `none`）时：禁止裸 `return` 与 `return none`（静态报错 `E_RETURN_TYPE`），且所有控制流路径必须到达 `return`（缺失时静态报错 `E_MISSING_RETURN`）。
+    *   `-> T` 与 `-> T?` 都要求返回表达式，裸 `return` 报 `E_RETURN_TYPE`，遗漏返回路径报 `E_MISSING_RETURN`。`-> T` 禁止返回 `none`，`-> T?` 可显式写 `return none`。
 
 ### 3. 正式 EBNF 文法（适配递归下降解析器）
 
@@ -172,13 +195,15 @@ BreakStmt      := "break"
 ContinueStmt   := "continue"
 ExprStmt       := Expr
 
-Type           := ("int" | "str" | "bool" | "none" | IDENT) ("[" "]")?  # IDENT 含 record 和 enum 类型名
+Type           := NonNullType "?"?                           # none 不能加问号
+NonNullType    := ("int" | "str" | "bool" | "none" | IDENT) ("[" "]")?
 
 Expr           := OrExpr
 OrExpr         := AndExpr ("or" AndExpr)*
 AndExpr        := NotExpr ("and" NotExpr)*
 NotExpr        := "not" NotExpr | CompareExpr
-CompareExpr    := AddExpr (("==" | "!=" | "<" | "<=" | ">" | ">=") AddExpr)?
+CompareExpr    := CoalesceExpr (("==" | "!=" | "<" | "<=" | ">" | ">=") CoalesceExpr)?
+CoalesceExpr   := AddExpr ("??" CoalesceExpr)?
 AddExpr        := MulExpr (("+" | "-") MulExpr)*
 MulExpr        := UnaryExpr (("*" | "//" | "%") UnaryExpr)*
 UnaryExpr      := "-" UnaryExpr | PostfixExpr
@@ -201,10 +226,23 @@ SEP            := (NEWLINE | ";")+
 | 2 | 一元 `-` |
 | 3 | `*`、`//`、`%` |
 | 4 | 二元 `+`、`-` |
-| 5 | `==`、`!=`、`<`、`<=`、`>`、`>=` |
-| 6 | `not` |
-| 7 | `and` |
-| 8 | `or` |
+| 5 | `??`（右结合） |
+| 6 | `==`、`!=`、`<`、`<=`、`>`、`>=` |
+| 7 | `not` |
+| 8 | `and` |
+| 9 | `or` |
+
+`??` 优先于单个 `?` 被词法识别。`a ?? b + 1` 等价于 `a ?? (b + 1)`，`x ?? 0 >= 60` 等价于 `(x ?? 0) >= 60`，`a ?? b ?? c` 等价于 `a ?? (b ?? c)`。
+
+左侧只求值一次。仅当结果为 `none` 时求值右侧。`false`、`0` 和 `""` 都是有效值。选中的数组和记录保留原引用及只读视图。已知非空的左侧或已知不兼容的底层类型报 `E_TYPE_MISMATCH`。
+
+| 左侧 | 右侧 | 结果 |
+| --- | --- | --- |
+| `T?` | `T` | `T` |
+| `T?` | `T?` 或 `none` | `T?` |
+| `none` | `T`、`T?` 或 `none` | 右侧类型 |
+
+任一侧静态未知且无法确定结果时，结果保留静态未知。左侧已知为 `T?` 时，选中的动态回退值须符合 `T?` 契约，数组字面量按对应元素类型检查。未选中的回退表达式仍会静态预检。
 
 `not` 比比较运算优先级低，比 `and`、`or` 优先级高，对右侧布尔表达式取反。连续的 `not` 从右向左结合。`not 1 == 2` 等价于 `not (1 == 2)`，结果为 `true`。`not true and false` 等价于 `(not true) and false`，结果为 `false`。`not 1` 因操作数类型错误而失败。`and` 和 `or` 短路，只有实际求值的操作数需要通过布尔类型检查。
 
@@ -222,7 +260,7 @@ SEP            := (NEWLINE | ";")+
 
 MHX 解释器采用两阶段执行管线：先完成词法分析、语法分析与**运行前静态预检**，任一失败即拒绝启动；全部通过后再由**运行时检查**兜底动态语义与安全边界。
 
-普通代码中，静态类型信息来自字面量、可推断的 `let`、显式类型标注、记录字段、已知返回类型的调用和运算结果。未标注的 `var` 始终按未知类型处理，即使初值来自定型数组或记录构造。`var x = 1` 后仍可依次执行 `x = "hello"` 和 `x = true`。`read_line()` 与 `parse_int()` 的结果也按未知类型处理。未知类型的值在运行时接受契约检查，包括 `-> none` 的返回值检查。
+普通代码中，静态类型信息来自字面量、可推断的 `let`、显式类型标注、记录字段、已知返回类型的调用和运算结果。未标注的 `var` 始终按未知类型处理，即使初值来自定型数组、记录构造或可空调用。`var x = 1` 后仍可依次执行 `x = "hello"` 和 `x = true`。`let line = read_line()` 的类型为 `str?`，`let n = parse_int(read())` 的类型为 `int?`。未知类型的值在运行时接受契约检查，包括 `-> none` 的返回值检查。
 
 ### 阶段一：运行前静态预检（启动前拦截）
 
@@ -235,7 +273,9 @@ MHX 解释器采用两阶段执行管线：先完成词法分析、语法分析�
 | **枚举类型与权限** | 已知枚举类型冲突、非法运算、返回类型冲突、写入成员或将成员作为可写入口、枚举标量形参标注 `mut`。 | `E_TYPE_MISMATCH` / `E_RETURN_TYPE` / `E_IMMUTABLE_VAR` / `E_MUT_MISMATCH` |
 | **记录构造** | 未知字段、重复赋值、位置参数过多或缺少必填字段、具名参数后接位置参数或在非构造调用中具名。位置参数、具名参数和默认值均检查已知的类型冲突，包括数组字面量中的元素与嵌套构造。 | `E_UNDECLARED` / `E_REDECLARED` / `E_ARG_COUNT` / `E_SYNTAX` / `E_TYPE_MISMATCH` |
 | **字段访问** | 在已知记录上读写未声明的字段，包括嵌套路径和函数返回的记录。 | `E_UNDECLARED` |
-| **返回契约检查** | 普通任务返回已知与声明不兼容的值，包括定型数组字面量中的错误元素。具体返回类型禁止裸 `return`、`return none` 和遗漏返回的路径。 | `E_RETURN_TYPE` / `E_MISSING_RETURN` |
+| **返回契约检查** | 普通任务返回已知与声明不兼容的值，包括定型数组字面量中的错误元素。`T` 和 `T?` 均禁止裸 `return` 和遗漏返回的路径，`T?` 可显式返回 `none`。 | `E_RETURN_TYPE` / `E_MISSING_RETURN` |
+| **可空类型** | 需要非空值的位置直接使用未解包的 `T?`（包括返回位置）。 | `E_NULLABLE_USE` |
+| **可空契约与合并** | 非法可空语法、可空 `mut` 形参、底层类型冲突或 `??` 左侧已知非空。 | `E_SYNTAX` / `E_MUT_MISMATCH` / `E_TYPE_MISMATCH` |
 | **定型数组写入** | 下标赋值和 `push(mut xs, value)` 向已知 `T[]` 写入已知不匹配的元素。`any[]` 元素类型留到运行时检查。 | `E_TYPE_MISMATCH` |
 | **算术和大小比较** | 已知操作数违反第四节的运算规则，包括一元负号、`+=` 和 `-=`。判等与布尔短路规则保持不变。 | `E_TYPE_MISMATCH` |
 | **`let` 深度不可变契约** | 对 `let` 变量或其字段/下标执行赋值，或将其（或其子路径）作为 `mut` 实参传出。 | `E_IMMUTABLE_VAR` |
@@ -248,7 +288,7 @@ MHX 解释器采用两阶段执行管线：先完成词法分析、语法分析�
 
 | 检查类别 | 具体拦截规则 | 错误码 |
 | :--- | :--- | :--- |
-| **动态边界类型检查** | 动态值写入带类型标注的 `let`/`var`、`record` 字段、带类型形参或带类型返回值时类型不匹配（含将 `none` 写入具体类型）。 | `E_RUNTIME_TYPE` |
+| **动态边界类型检查** | 动态值写入带类型标注的 `let`/`var`、`record` 字段、带类型形参或带类型返回值时类型不匹配（含将 `none` 写入非空类型）。 | `E_RUNTIME_TYPE` |
 | **严格布尔条件** | 动态表达式作为 `when`/`elif`/`while` 条件，或参与 `and`/`or`/`not` 时结果不是 `bool`。 | `E_STRICT_BOOL` |
 | **动态运算合法性** | 动态值执行算术、大小比较或 `+` 拼接时两侧类型不合法。 | `E_INVALID_OP` |
 | **动态枚举值** | 动态值在类型边界或定型数组写入时不匹配，参与非法比较或作为 `mut` 标量实参。 | `E_RUNTIME_TYPE` / `E_ARRAY_ELEM_TYPE` / `E_INVALID_OP` / `E_MUT_MISMATCH` |
@@ -263,7 +303,7 @@ MHX 解释器采用两阶段执行管线：先完成词法分析、语法分析�
 ### 1. 允许子集与局部数组权限
 
 *   **允许类型**：`int`、`bool`、`int[]`、`bool[]`（返回值可为 `int`、`bool`、`int[]`、`bool[]` 或 `none`）。
-    *   计算任务的签名和函数体都不能使用枚举类型、枚举数组或枚举成员，违反时报 `E_COMPUTE_IMPURE`。
+    *   计算任务的签名和函数体都不能使用枚举类型、枚举数组、枚举成员、可空类型或 `??`，违反时报 `E_COMPUTE_IMPURE`。
 *   **允许调用**：仅允许调用其他 `compute task` 以及纯内置函数 `len`、`range`、`buffer`。
     *   调用 `read`、`read_line`、`parse_int`、`trim`、`split`、`slice`、`contains` 或构造 `record` 均静态报 `E_COMPUTE_IMPURE`。
 *   **局部可写数组（调用帧内隔离）**：
@@ -295,7 +335,7 @@ MHX 解释器采用两阶段执行管线：先完成词法分析、语法分析�
 | :--- | :--- | :---: |
 | `print(value)` | 输出任意值的字符串表示并换行，返回 `none`。 | 否 |
 | `read()` | 从标准输入读取一行文本（去掉末尾换行符），遇空行或 EOF 均返回 `""`。 | 否 |
-| `read_line()` | 零参数，读取一行 `str`，仅去掉行尾 `\r\n` 或 `\n`。空行返回 `""`，普通空格、制表符和没有换行符的末行完整保留。每次读到 EOF 都返回 `none`。传入位置参数报 `E_ARG_COUNT`。 | 否 |
+| `read_line() -> str?` | 零参数，读取一行 `str`，仅去掉行尾 `\r\n` 或 `\n`。空行返回 `""`，普通空格、制表符和没有换行符的末行完整保留。每次读到 EOF 都返回 `none`。传入位置参数报 `E_ARG_COUNT`。 | 否 |
 | `len(x)` | 返回数组长度或字符串字符数（`int`）。 | 是（仅数组） |
 | `buffer(size, init)` | 创建长度为 `size`、初值全为 `init` 的定型数组 `T[]`（`size` 小于 0 报错 `E_INVALID_ARG`）。 | 是（`init` 为 `int` 或 `bool`） |
 | `range(end)` / `range(start, end)` | 生成半开区间 `[start, end)` 的整数序列，专用于 `for ... in` 遍历。 | 是 |
@@ -303,7 +343,7 @@ MHX 解释器采用两阶段执行管线：先完成词法分析、语法分析�
 | `pop(mut arr)` | 弹出并返回数组末尾元素；空数组触发 `E_INDEX_OOB`。 | 否 |
 | `clone(x)` | 返回数组或 `record` 的可变深拷贝，用于脱离只读视图。 | 否 |
 | `str(x)` / `int(s)` | 显式类型转换；`int(s)` 无法解析十进制整数时触发 `E_INVALID_ARG`。 | 否 |
-| `parse_int(s)` | 与 `int(s)` 同样要求 `str`，去掉首尾空白后只接受可选正负号和至少一个 ASCII 数字。返回任意精度整数，非法文本返回 `none`，可用 `== none` 或 `!= none` 判断。 | 否 |
+| `parse_int(s: str) -> int?` | 与 `int(s)` 同样要求 `str`，去掉首尾空白后只接受可选正负号和至少一个 ASCII 数字。返回任意精度整数，非法文本返回 `none`，可用 `== none` 或 `!= none` 判断。 | 否 |
 | `trim(s)` | 去除字符串两端连续的空格、`\t`、`\r` 和 `\n`，保留内部字符。 | 否 |
 | `split(s, sep)` | 两个参数均为 `str`。空分隔符按连续空白切分并忽略两端空白。非空分隔符按精确子串切分，保留首尾和相邻分隔符产生的空字段。始终返回新的 `str[]`，包括空数组。 | 否 |
 | `slice(x, start, end)` | 两个 `int` 边界分别截断到 `[0, len(x)]`，取左闭右开区间，起点不小于终点时结果为空。字符串按索引使用的 Unicode 字符切片。数组返回保留元素类型和权限的浅拷贝。 | 否 |

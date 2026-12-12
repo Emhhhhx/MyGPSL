@@ -1,0 +1,2 @@
+var raw = parse_int("")
+var x: int = raw

@@ -1,0 +1,12 @@
+task probe(x: int?) -> int? do
+    print("left")
+    return x
+end
+task fallback() -> int do
+    print("right")
+    return 9
+end
+print(probe(0) ?? fallback())
+print(probe(none) ?? fallback())
+print(none ?? none ?? 7)
+print(parse_int("1") ?? 1 // 0)

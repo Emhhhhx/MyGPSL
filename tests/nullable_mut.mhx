@@ -1,0 +1,2 @@
+record Player { score: int }
+task f(mut p: Player?) do return end

@@ -9,6 +9,7 @@ MHX 是一门带静态预检的脚本语言。Python 执行通用代码，`compu
 ```powershell
 python -m mhx examples/hello.mhx
 python -m mhx examples/game_result.mhx
+@('Ada', '60') | python -m mhx examples/nullable.mhx
 '小明' | python -m mhx examples/player.mhx
 'move +3 -4' | python -m mhx examples/commands.mhx
 @('first', '', 'last') | python -m mhx examples/read_lines.mhx
@@ -44,6 +45,19 @@ print(history[0])  # GameResult.Won
 
 两个开关互斥。它们在预检通过后直接输出到标准输出，即使指定 `--engine=native` 也不运行脚本、不读程序输入、不编译、不加载库、不写缓存或输出统计。`--check` 和其中一个同时使用时只做预检。
 
+## 可空类型与默认值
+
+`T?` 可以存放 `T` 或 `none`。`parse_int(s)` 返回 `int?`，`read_line()` 返回 `str?`。用 `??` 指定缺省值，只有左侧为 `none` 时才求值右侧。`0`、`false` 和空字符串都会原样保留。
+
+```mhx
+let name = read_line() ?? "anonymous"
+let score: int? = parse_int(read())
+print(name)
+print(score ?? 0 >= 60)
+```
+
+`Player?`、`GameResult?` 和 `int[]?` 分别表示可空记录、枚举和数组。问号只修饰整个类型，不能写 `int?[]`。需要区分缺失值时，对 `let` 或非 `mut` 形参直接判空。普通 `var`、字段和调用结果不会自动收窄，先保存为 `let` 或使用 `??`。参见[读取成绩示例](examples/nullable.mhx)。
+
 ## 普通代码示例
 
 逐行处理输入时，用 `read_line()` 区分空行（`""`）和输入结束（`none`）。它只去掉行尾的 LF 或 CRLF，保留空格、制表符和没有换行符的末行。见 [逐行读取示例](examples/read_lines.mhx)。原有 `read()` 遇到空行和 EOF 都返回 `""`。
@@ -53,15 +67,17 @@ record Player { name: str, hp: int = 100, tags: str[] = [] }
 var p = Player("小明", tags: split("red blue", ""))
 var q = Player(hp: 80, name: "小红")
 let n = parse_int(trim(read()))
-when n != none and contains(p.tags, "red") do
-    p.hp += n
+when n != none do
+    when contains(p.tags, "red") do
+        p.hp += n
+    end
 end
 var first = slice(p.tags, 0, 1)
 ```
 
 构造时位置参数在前，具名参数顺序不限。显式实参从左到右求值，省略的默认项按声明顺序在文件作用域求值。默认表达式可引用枚举成员，读取顶层变量时只允许已初始化的 `let`。复合默认值独立深拷贝并保留只读权限。显式传入的对象保留引用。
 
-预检会在执行第一条语句前拒绝已知的构造参数、返回值、定型数组写入和运算类型冲突，也会指出已知记录上不存在的字段。普通代码中，`var p = Player("小明")` 的类型保持动态，`var p: Player = Player("小明")` 则可静态检查 `p.hp` 等字段。`read_line()` 和 `parse_int()` 的结果暂按静态未知处理，写入具体类型前应先判空。
+预检会在执行第一条语句前拒绝已知的构造参数、返回值、定型数组写入和运算类型冲突，也会指出已知记录上不存在的字段。普通代码中，`var p = Player("小明")` 的类型保持动态，`var p: Player = Player("小明")` 则可静态检查 `p.hp` 等字段。直接把未解包的 `T?` 用在要求非空值的位置会报 `E_NULLABLE_USE`。
 
 `parse_int` 接受带可选正负号的十进制字符串，非法文本返回 `none`，`int` 仍报错。`trim` 去掉两端空格、制表符和换行符（含回车）。`split` 返回 `str[]`，空分隔符按空白分词，非空分隔符保留空字段。`slice` 按截断后的左闭右开区间切片，数组外层独立可写，元素类型和只读权限保留。`contains` 查找子串或同类型标量及 `none`，跳过复合元素。以上五个内置函数与记录构造均不可用于 `compute task`。
 

@@ -1,0 +1,3 @@
+var xs: int[]? = []
+var alias = xs ?? []
+push(mut alias, false)

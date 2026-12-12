@@ -1,5 +1,8 @@
 let wide = parse_int(" \t+9223372036854775808123\r\n")
 assert(wide != none and wide == 9223372036854775808123, "wide")
+when wide != none do
+    assert(wide + 1 == 9223372036854775808124, "narrowed wide integer")
+end
 assert(parse_int(" -001 ") == -1 and parse_int("0") == 0, "signed")
 for bad in ["", " ", "+", "-", "1 0", "1.0", "1_2", "９", "3x"] do
     assert(parse_int(bad) == none, "bad integer")

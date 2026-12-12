@@ -1,0 +1,2 @@
+var n: int? = 1
+when n != none do print(n + 1) end

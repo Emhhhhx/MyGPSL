@@ -1,0 +1,46 @@
+enum Result { Won, Menu }
+record Player { score: int }
+record Session {
+    player: Player? = none
+    result: Result? = Result.Menu
+    scores: int[]? = [1]
+}
+
+task lookup(found: bool) -> Player? do
+    when found do return Player(9) end
+    return none
+end
+task score(p: Player?) -> int do
+    when none == p do return 0 end
+    return p.score
+end
+
+var game: Session = Session()
+let alt: Session = Session()
+var xs = game.scores ?? []
+push(mut xs, 2)
+assert(len(alt.scores ?? []) == 1, "independent defaults")
+game.player = lookup(true)
+game.result = Result.Won
+assert(game.result == Result.Won and Result.Menu != game.result, "enum")
+assert(score(game.player) == 9 and score(lookup(false)) == 0, "record")
+let results: Result[]? = [Result.Won]
+let players: Player[]? = [Player(5)]
+when results != none do assert(contains(results, Result.Won), "results") end
+when none != players do assert(players[0].score == 5, "players") end
+var count: int? = none
+let flag: bool? = false
+let text: str? = ""
+assert((flag ?? true) == false and (text ?? "other") == "", "false and empty")
+count = 0
+assert(count ?? 8 == 0, "zero")
+count = none
+assert(count ?? 50 + 10 >= 60, "precedence")
+var dynamic = "hello"
+let valid: str? = dynamic
+dynamic = none
+let empty: int? = dynamic
+assert(valid == "hello" and empty == none, "dynamic")
+print(game.scores)
+print(game.result)
+print(count ?? empty ?? 10)

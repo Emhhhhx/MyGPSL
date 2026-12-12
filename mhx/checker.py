@@ -19,6 +19,7 @@ BUILTIN_RESULTS = {
     "push": "none", "str": "str", "int": "int", "assert": "none",
     "clock_ms": "int", "rand": "int",
     "trim": "str", "split": "str[]", "contains": "bool",
+    "parse_int": "int?", "read_line": "str?",
 }
 COMPUTE_TYPES = {"int", "bool", "int[]", "bool[]"}
 COMPUTE_BUILTINS = {"len", "range", "buffer"}
@@ -37,12 +38,35 @@ def result_of(function):
     return type_of(function.result) or "none"
 
 
+def is_nullable(typ):
+    return typ is not None and typ.endswith("?")
+
+
+def non_nullable(typ):
+    return typ[:-1] if is_nullable(typ) else typ
+
+
+def require_unwrapped(node, typ):
+    if is_nullable(typ):
+        fail(node.site, "E_NULLABLE_USE", f"unwrap {typ} with ?? or a non-null guard before use")
+
+
 def is_array(typ):
     return typ is not None and typ.endswith("[]")
 
 
 def element_type(typ):
     return typ[:-2] if is_array(typ) and typ != "any[]" else None
+
+
+def is_assignable(actual, expected):
+    if actual is None or expected is None or actual == expected:
+        return True
+    if is_nullable(expected):
+        if actual == "none":
+            return True
+        expected = non_nullable(expected)
+    return actual == expected or (is_array(actual) and is_array(expected) and "any[]" in (actual, expected))
 
 
 @dataclass
@@ -80,6 +104,7 @@ class Checker:
         self.types = {}
         self.compute_arrays = {}
         self.symbols = {}
+        self.narrowed = frozenset()
         self.next_key = 0
         self.scope = self.globals = Scope()
         self.function = None
@@ -145,7 +170,7 @@ class Checker:
     def annotation(self, token):
         if token is None:
             return
-        name = token.value
+        name = non_nullable(token.value)
         base = name.removesuffix("[]")
         if (base in {"int", "str", "bool", "none"} or base in self.records
                 or base in self.enums or name == "any[]"):
@@ -160,6 +185,8 @@ class Checker:
             names.add(param.name)
             if self.compute and (param.mutable or type_of(param.annotation) not in COMPUTE_TYPES):
                 self.impure(param.site, "compute parameters must be non-mut and explicitly typed")
+            if param.mutable and is_nullable(type_of(param.annotation)):
+                fail(param.site, "E_MUT_MISMATCH", "nullable parameters cannot be mut")
             if param.mutable and type_of(param.annotation) in self.enums:
                 fail(param.site, "E_MUT_MISMATCH", "enum scalar parameters cannot be mut")
             self.annotation(param.annotation)
@@ -259,11 +286,55 @@ class Checker:
             paths.setdefault(kind, set()).update(aliases)
 
     def sequence(self, body):
+        incoming = self.narrowed
         exits = {"next"}
         for statement in body:
             following = self.statement(statement)
             if "next" in exits:
                 exits = (exits - {"next"}) | following
+        self.narrowed = incoming
+        return exits
+
+    def nonnull_paths(self, test):
+        """Return the non-null facts on the true and false edges of a simple test."""
+        facts = self.narrowed
+        if not isinstance(test, s.Binary) or test.op not in ("==", "!="):
+            return facts, facts
+        name, other = test.left, test.right
+        if isinstance(other, s.Name):
+            name, other = other, name
+        if not isinstance(name, s.Name) or not isinstance(other, s.Literal) or other.value is not None:
+            return facts, facts
+        symbol = self.symbols[name]
+        if not symbol.permission or not is_nullable(symbol.type):
+            return facts, facts
+        narrowed = facts | {symbol.key}
+        return (narrowed, facts) if test.op == "!=" else (facts, narrowed)
+
+    def when(self, node):
+        incoming = self.narrowed
+        exits = set()
+        continuing = []
+        reachable = True
+        for test, body in node.branches:
+            self.condition(test)
+            yes, no = self.nonnull_paths(test)
+            self.narrowed = yes
+            branch = self.block(body)
+            if reachable and not self.is_bool(test, False):
+                exits |= branch
+                if "next" in branch or not branch:
+                    continuing.append(yes)
+            if self.is_bool(test, True):
+                reachable = False
+            self.narrowed = no
+        otherwise = self.block(node.otherwise) if node.otherwise is not None else {"next"}
+        if reachable:
+            exits |= otherwise
+            if "next" in otherwise or not otherwise:
+                continuing.append(self.narrowed)
+        # A guard survives only if every path reaching the next statement agrees.
+        self.narrowed = frozenset.intersection(*continuing) if continuing else incoming
         return exits
 
     def block(self, body, iteration=None, typ=None):
@@ -277,6 +348,7 @@ class Checker:
 
     def condition(self, node):
         typ = self.expression(node)
+        require_unwrapped(node, typ)
         if self.compute:
             self.require(node, typ, "bool")
         elif typ in self.enums or self.literal_type(node) not in (None, "bool"):
@@ -300,8 +372,8 @@ class Checker:
                     if annotation:
                         self.require(node.value, actual, annotation)
                 elif annotation:
-                    self.check_enum_boundary(node.value, annotation)
-                    if self.literal_conflict(node.value, actual, annotation):
+                    self.check_boundary(node.value, annotation)
+                    if not is_nullable(annotation) and self.literal_conflict(node.value, actual, annotation):
                         fail(node.value.site, "E_TYPE_MISMATCH", f"expected {annotation}, got {actual}")
                 typ = annotation or (actual if self.compute or not node.mutable else None)
                 self.declare(node, typ, None if node.mutable else "E_IMMUTABLE_VAR")
@@ -314,28 +386,21 @@ class Checker:
                     if node.op != "=":
                         self.require(node.target, typ, "int")
                 elif node.op != "=":
+                    require_unwrapped(node.target, typ)
+                    require_unwrapped(node.value, actual)
                     self.check_operation(node, typ, actual)
                 elif isinstance(node.target, s.Index):
                     self.check_type(node.value, element_type(self.types[node.target.base]))
                 elif typ:
-                    self.check_enum_boundary(node.value, typ)
+                    self.check_boundary(node.value, typ)
             case s.Expression():
                 self.expression(node.value)
             case s.When():
-                exits = set()
-                reachable = True
-                for test, body in node.branches:
-                    self.condition(test)
-                    branch = self.block(body)
-                    if reachable and not self.is_bool(test, False):
-                        exits |= branch
-                    if self.is_bool(test, True):
-                        reachable = False
-                otherwise = self.block(node.otherwise) if node.otherwise is not None else {"next"}
-                return exits | otherwise if reachable else exits
+                return self.when(node)
             case s.While() | s.For():
                 if isinstance(node, s.For):
                     sequence = self.expression(node.sequence, allow_range=True)
+                    require_unwrapped(node.sequence, sequence)
                     if self.compute and not (sequence == "<range>" or sequence in {"int[]", "bool[]"}):
                         self.impure(node.sequence.site, "compute for expects range or typed array")
                     item = ("int" if sequence == "<range>" else
@@ -358,10 +423,11 @@ class Checker:
                     fail(node.site, "E_CONTROL_FLOW", "return outside a task")
                 expected = result_of(self.function)
                 actual = self.expression(node.value, expected) if node.value is not None else "none"
-                if (expected == "none" and actual not in (None, "none")
-                        or expected != "none" and actual == "none"):
-                    fail(node.site, "E_RETURN_TYPE", f"task returning {expected} cannot return {actual}")
+                if node.value is None and expected != "none":
+                    fail(node.site, "E_RETURN_TYPE", f"task returning {expected} requires a return value")
                 if self.compute:
+                    if actual != expected and "none" in (expected, actual):
+                        fail(node.site, "E_RETURN_TYPE", f"task returning {expected} cannot return {actual}")
                     self.require(node, actual, expected)
                 elif node.value is not None:
                     self.check_type(node.value, expected, "E_RETURN_TYPE", node.site)
@@ -409,8 +475,10 @@ class Checker:
                     self.impure(node.site, "strings are not allowed in compute tasks")
                 return typ
             case s.Name():
-                return self.resolve(node).type
+                symbol = self.resolve(node)
+                return non_nullable(symbol.type) if symbol.key in self.narrowed else symbol.type
             case s.Array():
+                expected = non_nullable(expected)
                 element = element_type(expected)
                 items = [self.expression(item) for item in node.items]
                 if self.compute:
@@ -430,12 +498,15 @@ class Checker:
                     self.enum_refs[node] = name
                     return name
                 base = self.expression(node.base)
+                require_unwrapped(node.base, base)
                 if base in self.enums or (base in self.fields and node.name not in self.fields[base]):
                     fail(node.site, "E_UNDECLARED", f"unknown field {node.name!r} of {base}")
                 return self.fields.get(base, {}).get(node.name)
             case s.Index():
                 base = self.expression(node.base)
                 index = self.expression(node.index)
+                require_unwrapped(node.base, base)
+                require_unwrapped(node.index, index)
                 if self.compute:
                     if base not in {"int[]", "bool[]"}:
                         self.impure(node.site, "compute indexing requires a typed array")
@@ -444,14 +515,21 @@ class Checker:
             case s.Unary():
                 expected = "bool" if node.op == "not" else "int"
                 actual = self.expression(node.value)
+                require_unwrapped(node.value, actual)
                 if self.compute:
                     self.require(node.value, actual, expected)
                 elif node.op == "-" or actual in self.enums:
                     self.check_type(node.value, expected, site=node.site)
                 return expected
             case s.Binary():
+                if node.op == "??":
+                    return self.coalesce(node, expected)
                 left = self.expression(node.left)
                 right = self.expression(node.right)
+                if node.op not in ("==", "!="):
+                    require_unwrapped(node.left, left)
+                    if not (node.op in ("and", "or") and self.is_bool(node.left, node.op == "or")):
+                        require_unwrapped(node.right, right)
                 if node.op in ("and", "or"):
                     if self.compute:
                         self.require(node.left, left, "bool")
@@ -460,9 +538,13 @@ class Checker:
                         fail(node.site, "E_TYPE_MISMATCH", "logical operand must be bool")
                     return "bool"
                 if node.op in ("==", "!="):
-                    if (left not in (None, "none") and right not in (None, "none")
-                            and left != right and (left in self.enums or right in self.enums)):
-                        fail(node.site, "E_TYPE_MISMATCH", f"cannot compare {left} and {right}")
+                    if left not in (None, "none") and right not in (None, "none") and (
+                        is_nullable(left) or is_nullable(right) or left in self.enums or right in self.enums
+                    ):
+                        base = non_nullable(left)
+                        scalar = base in {"int", "bool", "str"} or base in self.enums
+                        if not scalar or base != non_nullable(right):
+                            fail(node.site, "E_TYPE_MISMATCH", f"cannot compare {left} and {right}")
                     if self.compute and "none" not in (left, right) and (
                         left != right or left not in {"int", "bool"}
                     ):
@@ -481,17 +563,35 @@ class Checker:
             case s.Call():
                 return self.call(node)
 
-    def check_enum_boundary(self, node, expected):
-        """Check enum contracts without tightening unrelated dynamic boundaries."""
-        if not self.enums:
-            return
+    def coalesce(self, node, expected):
+        if self.compute:
+            self.impure(node.site, "?? is not allowed in compute tasks")
+        left = self.expression(node.left)
+        if left not in (None, "none") and not is_nullable(left):
+            fail(node.site, "E_TYPE_MISMATCH", f"left operand of ?? cannot be non-null {left}")
+        base = non_nullable(left) if is_nullable(left) else non_nullable(expected)
+        right = self.expression(node.right, base)
+        if isinstance(node.right, s.Array) and is_array(base):
+            self.check_type(node.right, base)
+        if left == "none":
+            return right
+        if left is None or right is None:
+            return None
+        if right == "none" or right == left:
+            return left
+        if not is_assignable(right, base):
+            fail(node.site, "E_TYPE_MISMATCH", f"incompatible operands of ??: {left} and {right}")
+        return base
+
+    def check_boundary(self, node, expected):
+        """Enforce enum and nullable contracts without tightening unrelated boundaries."""
         actual = self.types[node]
-        if (expected.removesuffix("[]") in self.enums
+        if (is_nullable(expected) or is_nullable(actual) or expected.removesuffix("[]") in self.enums
                 or actual is not None and actual.removesuffix("[]") in self.enums):
             self.check_type(node, expected)
         elif isinstance(node, s.Array) and (element := element_type(expected)):
             for item in node.items:
-                self.check_enum_boundary(item, element)
+                self.check_boundary(item, element)
 
     def check_type(self, node, expected, code="E_TYPE_MISMATCH", site=None):
         """Check a previously visited expression without narrowing dynamic values."""
@@ -499,14 +599,14 @@ class Checker:
         if expected is None or actual is None:
             return
         # A literal inherits its contextual array type even before checking its items.
-        element = element_type(expected)
+        element = element_type(non_nullable(expected))
         if isinstance(node, s.Array) and element is not None:
             for item in node.items:
                 self.check_type(item, element, code)
-        if actual == expected:
+        if is_assignable(actual, expected):
             return
-        if is_array(actual) and is_array(expected) and "any[]" in (actual, expected):
-            return
+        if not is_nullable(expected):
+            require_unwrapped(node, actual)
         fail(site or node.site, code, f"expected {expected}, got {actual}")
 
     @staticmethod
@@ -593,7 +693,14 @@ class Checker:
             if self.compute and annotation:
                 self.require(arg.value, actual, annotation)
             elif annotation:
-                self.check_enum_boundary(arg.value, annotation)
+                self.check_boundary(arg.value, annotation)
+            elif params is None:
+                # These positions accept arbitrary values, including none.
+                accepts_any = (name in {"print", "str"} or index == 1 and (
+                    name in {"push", "assert"} or name == "contains" and actuals[0] != "str"
+                ))
+                if not accepts_any:
+                    require_unwrapped(arg.value, actual)
             actuals.append(actual)
 
         if name == "push":

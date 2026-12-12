@@ -1,0 +1,5 @@
+task next_text() -> str do
+    var line = read_line()
+    return line
+end
+print(next_text())

@@ -1,0 +1,4 @@
+var raw = parse_int("x")
+let fallback = raw
+record R { n: int = fallback }
+R()

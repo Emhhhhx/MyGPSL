@@ -13,12 +13,14 @@ description: 编写、运行和调试 MHX v0.4 程序，处理严格类型、只
 | 结构与流程 | `record Player { name: str, hp: int = 100, tags: str[] = [] }`。函数、循环、条件分支用 `do … end`，分支可以有 `elif` 与 `else`。 |
 | 枚举 | 顶层声明 `enum GameResult { Quit, Restart, Won, Menu }`。成员用逗号、分号或换行分隔，允许尾随逗号。写 `GameResult.Won`，变量和参数不可遮蔽类型名。 |
 | 遍历 | `for x in range(start, end) do … end`，上界不含在内。迭代变量为 `let`。 |
-| 返回 | 省略返回类型等同于 `-> none`。具体类型需要覆盖所有可达的退出路径。裸 `return` 与表达式用换行或分号隔开。 |
+| 返回 | 省略返回类型等同于 `-> none`。`-> T` 和 `-> T?` 均须覆盖所有可达退出路径并写出返回表达式。可空任务允许 `return none`。 |
+| 可空类型 | `int?`、`str?`、`bool?`、`Player?`、`GameResult?` 及 `int[]?` 可接收对应类型或 `none`。数组整体可空，不支持 `int?[]`、`int??`、`none?` 或可空 `mut` 形参。 |
+| 默认值 | `let n = parse_int(read()) ?? 0`。只有 `none` 触发右侧，`false`、`0`、`""` 原样保留。`a ?? b ?? c` 右结合，`x ?? 0 >= 60` 先合并再比较。 |
 | 权限 | 形参和实参均写 `mut` 才可经该参数修改对象。非 `mut` 参数和 `let` 的嵌套访问保持只读。用 `clone()` 取得独立可修改副本。 |
 | 数组 | `var xs: int[] = []` 从空数组开始定型。用 `push(mut xs, 1)` 或 `xs[0] = 2` 写入。 |
 | 运算 | `//` 向零截断，`%` 与被除数同号。严格使用布尔值。优先级依次为比较、`not`、`and`、`or`。 |
 | 逐行输入 | `read()` 遇空行和 EOF 均返回空串。`read_line()` 遇空行返回空串，EOF 返回 `none`，只移除 LF 或 CRLF。需要区分时先判断 `line == none`，再判断 `line == ""`。见 [逐行读取示例](../../examples/read_lines.mhx)。 |
-| 整数解析 | `int(s)` 与 `parse_int(s)` 均要求字符串，去首尾空白后接受可选正负号和 ASCII 十进制数字。非法文本前者报错，后者返回 `none`。`read_line()` 和 `parse_int()` 的结果静态未知，先判空再写入具体类型。 |
+| 整数解析 | `int(s)` 与 `parse_int(s)` 均要求字符串，去首尾空白后接受可选正负号和 ASCII 十进制数字。非法文本前者报错，后者返回 `none`。`read_line()` 返回 `str?`，`parse_int()` 返回 `int?`。 |
 | 文本 | `trim(s)` 去除两端空格、`\t`、`\r`、`\n`。`split(s, "")` 按连续空白分词，`split(s, ",")` 精确切分并保留空字段。空结果也为 `str[]`。 |
 | 切片 | `slice(x, start, end)` 将整数边界截到 `[0, len(x)]`，取左闭右开的字符或元素。数组浅复制保留元素类型，外层可写，从只读视图取出的复合元素及原有只读元素仍只读。 |
 | 查找 | `contains(text, part)` 判断子串。`contains(xs, item)` 跳过复合元素和异类型标量，可查 `none`。`bool` 与 `int` 分开匹配，枚举需类型和成员均一致。 |
@@ -28,7 +30,18 @@ description: 编写、运行和调试 MHX v0.4 程序，处理严格类型、只
 
 只有 `record` 接受具名参数，例如 `Player("小明", tags: ["A"])`、`Player(hp: 90, name: "小明")`。位置参数在前，具名参数顺序不限，字段不可重复或漏传必填项。显式参数从左到右求值并保留引用。缺省项按字段顺序在文件作用域独立求值，可以引用枚举成员，读取顶层变量时只允许已初始化的 `let`。复合默认结果先深拷贝再定型，保留已有只读权限。所有默认表达式都会预检。
 
-在普通代码中完成字符串处理、`parse_int`、`slice`、`contains` 和记录构造，再将计算所需的类型传入 `compute task`。参见 [命令解析示例](../../examples/commands.mhx)。
+在普通代码中完成字符串处理、`parse_int`、`slice`、`contains` 和记录构造，先解包再向 `compute task` 传值。计算任务内部禁用可空标注和 `??`。参见[命令解析示例](../../examples/commands.mhx)与[成绩示例](../../examples/nullable.mhx)。
+
+遇到 `E_NULLABLE_USE` 时，可用 `??` 提供同类型默认值，或直接对 `let` 和非 `mut` 形参判空。`when x != none` 的真分支和 `when x == none` 的假分支可以按非空类型使用 `x`。空值路径必然 `return`、`continue` 或 `break` 时，后续同一块也可按非空类型使用。收窄和 `??` 都保留只读权限。`var`、字段、下标与调用结果先存入 `let`，复合条件拆成简单分支。
+
+```mhx
+task read_score() -> int? do
+    let line = read_line()
+    when line == none do return none end
+    return parse_int(line)
+end
+print(read_score() ?? 0)
+```
 
 ```mhx
 record Counter { value: int }

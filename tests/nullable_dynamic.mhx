@@ -1,0 +1,2 @@
+var value = read()
+var x: int? = value

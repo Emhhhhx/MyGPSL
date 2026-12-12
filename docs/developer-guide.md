@@ -18,7 +18,7 @@
 
 `read()` 和 `read_line()` 共用输入流。两者遇到空行都返回 `""`，到达 EOF 时分别返回 `""` 和 `none`。`read_line()` 只去掉 LF 或 CRLF。Windows CLI 保留原始行尾，使 `read()` 沿用原来的分行方式，`read_line()` 可以重新拼接被单独回车分开的文本。可用 `@('first', '', 'last') | python -m mhx examples/read_lines.mhx` 查看区别。
 
-`Checker.expression()` 将推断结果存入 `types`。Python `None` 表示静态未知，字符串 `"none"` 表示已知的空值类型。解释器执行时用 Python `None` 表示 MHX 空值。`read_line` 只在 `BUILTINS` 注册零参数签名，与 `parse_int` 一样不指定固定结果类型，也不加入计算白名单。
+`Checker.expression()` 将推断结果存入 `types`。Python `None` 表示静态未知，字符串 `"none"` 表示已知的空值类型，`"int?"` 等字符串表示可空类型。`BUILTIN_RESULTS` 中 `read_line` 返回 `str?`，`parse_int` 返回 `int?`，`read` 仍返回 `str`。
 
 普通代码未标注的 `var` 保持未知。`check_type()` 复用已经访问过的表达式类型，检查字段默认值、构造实参、普通任务返回值、定型数组元素写入及一元负号。数组字面量会先获得上下文类型，因此还需逐项检查已知元素。`check_operation()` 统一检查算术、大小比较和复合赋值。判等与逻辑运算走各自的分支。字段查找在基对象的记录类型已知时检查字段名，写入和 `mut` 传参仍先检查权限。
 
@@ -26,11 +26,20 @@
 
 数组字面量默认为动态数组。显式数组契约接受元素全部匹配的动态数组，包括空字面量。普通绑定、字段、参数与返回边界定型时保留同一存储及现有只读属性。计算函数将需要定型的动态实参复制为定型输入，以保持纯计算边界。实参从左到右求值，再检查当前数组内容。普通代码借同一存储的另一可写引用更新元素时，从只读视图可观察到该更新。
 
+## 可空契约与守卫
+
+- `Parser.annotation()` 在可选的 `[]` 之后最多接受一个 `?`。词法先识别 `??`，`Parser.coalesce()` 在加法层与比较层之间递归解析右操作数。计算任务对可空标注和合并表达式都报 `E_COMPUTE_IMPURE`。
+- `is_nullable()`、`non_nullable()` 和 `is_assignable()` 管理带后缀的类型字符串。`check_boundary()` 处理声明、重绑和实参中的可空与枚举契约。`check_type()` 还检查数组字面量中的元素。非空位置使用未收窄的值报 `E_NULLABLE_USE`。
+- `Checker.nonnull_paths()` 只识别只读名称和 `none` 的直接比较。`when()` 为真、假分支各自保存非空符号编号，用现有控制流出口判断哪些路径能到达下一条语句，并取这些路径的共同信息。`sequence()` 在离开语句块时恢复进入时的集合。同名新绑定使用不同的 `Symbol.key`，原符号的类型与权限保持不变。
+- 运行时使用原值或 Python `None`。`conform()` 对空值直接放行，对非空值复用底层类型约束。`??` 的左操作数只求值一次，非空就返回，右侧按需求值。左侧有可空契约时，右侧选中的值也要满足该契约。已有数组和记录保留引用及 `ReadOnlyView`。
+
+调试示例可运行 `python -m mhx --check tests/parse_nonnull.mhx` 与 `python -m mhx tests/parse_nonnull_dynamic.mhx`，分别观察 `E_NULLABLE_USE` 和 `E_RUNTIME_TYPE`。查看 `examples/nullable.mhx` 中的提前返回和默认值写法。
+
 ## 枚举从声明到求值
 
 1. `Parser.top_item()` 解析 `enum`，用 `Enum` 节点保存类型名和成员 Token。花括号内换行仍被词法分析器忽略。没有逗号或分号时，解析器比较相邻成员的 `site.line`。空枚举和同行空格分隔报 `E_SYNTAX`。
 2. `Checker` 先收集文件内所有类型与任务。`enums` 保存各类型的成员名，`declare()` 阻止绑定遮蔽枚举类型。`Color.Red` 沿用 `Field` 节点。若基名是枚举类型，检查成员后将该引用记入 `enum_refs`，否则按普通记录字段解析。`paint.color` 可以返回枚举值，但访问本身仍遵守记录权限。
-3. 静态类型仍是 `"Color"` 和 `"Color[]"`。`check_enum_boundary()` 在声明、更新和传参时复用 `check_type()`，保留其他动态边界的检查时机。普通未标注 `var` 继续用 Python `None` 表示未知。计算任务签名、局部类型和成员表达式均受纯度门禁约束。
+3. 枚举及其数组的静态类型包括 `"Color"`、`"Color?"`、`"Color[]"` 和 `"Color[]?"`。普通未标注 `var` 继续用 Python `None` 表示未知。计算任务签名、局部类型和成员表达式均受纯度门禁约束。
 4. 解释器把成员引用求值为冻结的 `EnumValue(enum_name, member)`。`value_type()` 返回枚举名，`conform()` 和 `element_check()` 据此检查契约。`display()` 输出限定名。成员不包装只读视图，`clone()` 复制容器时可以复用不可变标量。直接跨枚举判等会报错，`contains()` 则跳过其他枚举的成员。
 
 可运行 `python -m mhx examples/game_result.mhx` 检查默认字段和定型数组。对比 `tests/enum_equality.mhx` 和 `tests/enum_dynamic_op.mhx`，前者在预检时报 `E_TYPE_MISMATCH`，后者执行时才报 `E_INVALID_OP`。

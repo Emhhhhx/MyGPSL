@@ -1,0 +1,10 @@
+task read_score() -> int? do
+    let line = read_line()
+    when line == none do return none end
+    return parse_int(line)
+end
+
+let name = read_line() ?? "anonymous"
+let score = read_score() ?? 0
+print(name + " " + str(score))
+print(score >= 60)

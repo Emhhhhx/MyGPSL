@@ -4,6 +4,12 @@
 
 | 行为 | 代表夹具 |
 | --- | --- |
+| 可空标量、枚举、记录和数组、动态契约、别名及默认值 | `nullable`、`nullable_dynamic`、`nullable_typed`、`examples/nullable.mhx` |
+| 非法类型标注和 `mut` 限制 | `nullable_nested`、`nullable_none`、`nullable_element`、`nullable_mut`、`nullable_mismatch` |
+| 非空参数、字段、定型数组、索引和内置函数 | `nullable_argument`、`nullable_field`、`nullable_push`、`nullable_index`、`nullable_builtin` |
+| 分支和循环守卫、部分退出、变量遮蔽、收窄恢复 | `nullable_guards`、`nullable_partial`、`nullable_var`、`nullable_shadow`、`nullable_restore` |
+| `??` 优先级、右结合、单次求值、短路、非法操作数和只读权限 | `coalesce`、`coalesce_nonnull`、`coalesce_mismatch`、`coalesce_alias`、`nullable_readonly`、`nullable_param_write` |
+| 计算任务禁用可空签名、局部变量和空值合并 | `compute_nullable_param`、`compute_nullable_return`、`compute_nullable_local`、`compute_coalesce` |
 | 枚举分隔方式、标注、函数、记录默认值、可写数组、限定显示、`contains` 及 `clone` | `enums`、`examples/game_result.mhx` |
 | 空声明、缺少分隔、重复成员、重名、遮蔽、未知成员及诊断位置 | `enum_empty`、`enum_separator`、`enum_duplicate`、`enum_name_conflict`、`enum_shadow`、`enum_unknown` |
 | 枚举类型契约、定型数组与动态对照 | `enum_mismatch`、`enum_argument`、`enum_return`、`enum_default`、`enum_array`、`enum_dynamic_type`、`enum_dynamic_array` |
@@ -36,6 +42,10 @@
 | 独立定型数组返回、空数组、互调、完整回退、多次调用 | `arrays_return`、`array_result_type` |
 | 原生不可用时的公开 CLI 行为 | 用不存在的 `CXX` 运行夹具，检查自动模式仍有输出，强制原生返回 2 |
 | 推箱子 `GameResult` 状态转换与三关完整回放 | `sokoban-demo.in`、`sokoban-demo.out`、`apps/sokoban/main.mhx` |
+
+`parse_int` 和 `read_line` 的返回类型升级后，`parse_nonnull`、`default_dynamic` 和 `read_line_nonnull` 都在预检阶段报 `E_NULLABLE_USE`。`parse_nonnull_dynamic`、`default_nonnull_dynamic` 和 `read_line_nonnull_dynamic` 通过普通未标注 `var` 验证运行时 `E_RUNTIME_TYPE`。最后一项同时验证输入非空文本时可以正常返回。
+
+`tests/test_nullable.py` 直接检查 `??` 的 AST 结合方向、静态类型表、符号身份、跨作用域隔离、数组定型、零装箱值和只读视图，并覆盖动态回退值类型冲突及 `false`、`0`、空串的短路。
 
 `tests/test_enums.py` 覆盖各类分隔符及位置、前向引用、不可遮蔽名称、冻结标量、数组和记录复制、动态重绑、比较与短路、读写权限、错误码和计算任务隔离。
 
