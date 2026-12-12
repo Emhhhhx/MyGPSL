@@ -284,6 +284,36 @@ def cache_checks():
             yield check(case, root)
 
 
+def benchmark_checks(native):
+    # Keep these CLI expectations independent of the measurement driver.
+    cases = [
+        ("sieve", 1000, 168, ["sieve"]),
+        ("matrix", 7, 2277412, ["matrix"]),
+        ("merge", 63, 12840812, ["merge"]),
+        ("gcd", 100, 1476, ["batch_gcd"]),
+        ("bfs", 12, 136, ["bfs"]),
+        ("sum", 256, 122787, ["make_array", "sum_array"]),
+        ("bigint", 20, 2432902008176640000, ["factorial"]),
+        ("bigint", 30, 265252859812191058636308480000000, ["factorial"]),
+    ]
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        shutil.copytree(ROOT / "mhx", root / "mhx", ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(ROOT / "native", root / "native")
+        warmed = set()
+        for name, size, answer, entries in cases:
+            script = str(ROOT / "benchmarks" / f"{name}.mhx")
+            yield check(Case(script, f"{answer}\n", f"{size}\n"), root)
+            if native:
+                replay = int(name == "bigint" and size == 30)
+                cached = int(name in warmed)
+                counts = (1, 1 - replay, replay, 0, cached, 1 - cached)
+                stats = tuple(("task " + entry, *counts) for entry in entries)
+                stats += (("total", *(x * len(entries) for x in counts)),)
+                yield check(Case(script, f"{answer}\n", f"{size}\n", engine="native", stats=stats), root)
+                warmed.add(name)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--require-native", action="store_true")
@@ -353,6 +383,7 @@ def main():
         print(f"Native validation unavailable: {probe.stderr.strip()}", file=sys.stderr)
     results = [check(case) for case in cases]
     results.extend(inspection_checks(missing))
+    results.extend(benchmark_checks(native))
     if native:
         results.extend(cache_checks())
     print(f"{sum(results)}/{len(results)} black-box cases passed"

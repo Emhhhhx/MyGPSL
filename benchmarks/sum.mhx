@@ -1,0 +1,23 @@
+compute task make_array(n: int) -> int[] do
+    var values = buffer(n, 0)
+    for i in range(n) do
+        values[i] = (i * 17 + 3) % 1009
+    end
+    return values
+end
+
+compute task sum_array(values: int[]) -> int do
+    var total = 0
+    for value in values do
+        total += value
+    end
+    return total
+end
+
+compute task copy_array(values: int[]) -> int[] do
+    return values
+end
+
+let size = int(read())
+let data = make_array(size)
+print(sum_array(data))

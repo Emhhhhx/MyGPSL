@@ -57,6 +57,12 @@ end
 print(str(counter.value))
 ```
 
+## 评估计算任务
+
+用 `python tools/benchmark.py --quick` 核对七类负载。用 `python tools/benchmark.py --only sum bigint --output build/measure.json` 测量数组传输及溢出重算。可选名称还有 `sieve matrix merge gcd bfs`。无编译器时可加 `--interp-only`，此时仅测 Python 和解释路径。
+
+用 `clock_ms()` 前先预热，再重复调用到累计毫秒足够大，最后除以次数。输入、输出和字符串格式化放在区间外。任务分派、数组编组及结果交付仍在区间内。用 `--engine=native --stats` 确认缓存、原生成功和精确重算，勿把溢出重算计作 `cpp_hits`。详见[测量方法](../../docs/performance.md)。
+
 ## 排错
 
 查看计算任务时，在 `--explain` 和 `--emit-cpp` 中选一个。二者均在预检后按名称输出所有计算入口，不运行脚本、不读输入、不编译、不加载库、不写缓存或输出统计。加上 `--check` 会只做预检。

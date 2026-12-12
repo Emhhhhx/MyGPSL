@@ -77,6 +77,22 @@ python -m unittest discover -s tests -v
 
 当默认 Windows 沙箱不能启动本机编译器时，可以使用可正常启动该编译器的终端生成缓存，然后在默认终端重跑验证。只验证通用路径时可显式指定 `--engine=interp`。
 
+## 性能基准的维护与复现
+
+```powershell
+python tools/benchmark.py --help
+python tools/benchmark.py --quick
+python tools/benchmark.py --only sieve gcd bfs --rounds 3
+python tools/benchmark.py --limits 100000 1000000 --only sieve --interp-only
+python tools/benchmark.py --output build/benchmark.json
+```
+
+`--only` 接受空格分隔的 `sieve matrix merge gcd bfs sum bigint`，`--limits` 只覆盖筛法，支持 1000、100000、1000000、5000000。`--interp-only` 只运行 Python 和 MHX 解释器。正式模式每组默认三轮，每个进程内有效批次至少 200 ms。快速模式一轮、至少 10 ms。显式 `--rounds` 覆盖轮数。编译器由 `build_plan` 选择。缺少工具链、执行超时、输出或计数不符会终止运行，成功后才写 JSON。
+
+每个 `benchmarks/*.mhx` 读取一行规模，末行 `print(入口调用)`。`tools/benchmark.py` 保留任务和输入准备，临时生成 `timed()` 普通任务替代末行。计时变量放在计算任务之后，避免改变转译变量编号和缓存键。计时循环外打印批次数、总毫秒和最终结果。新增入口时同步更新 `SIZES`、`QUICK`、入口名、直接数组校验、`baseline.py` 和 `baseline.cpp`。校验不能依赖计时快慢。
+
+冷热进程均从临时副本加载 `mhx` 和 `native`。冷样本各用新目录，热样本复用校验目录。`--stats` 中每个原生入口只应首次编译或加载一次。求和的 `make_array` 只运行一次，批量 GCD 只应看到 `batch_gcd`。`cache_load.py` 在新进程拆分缓存键准备和首次加载。`boundary.py` 仅在私有副本内编译带时钟的转译单元，使用实际的 `load`、`snapshot`、`deliver` 与 `mhx_release`。修改 ABI、任务导出或编组时需同步核对探针。复测方法、数据解释及局限见[性能报告](performance.md)。
+
 ## 从 CLI 回放推箱子
 
 ```powershell

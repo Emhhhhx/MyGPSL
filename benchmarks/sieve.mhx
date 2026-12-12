@@ -18,4 +18,5 @@ compute task sieve(limit: int) -> int do
     return count
 end
 
-print(sieve(int(read())))
+let size = int(read())
+print(sieve(size))

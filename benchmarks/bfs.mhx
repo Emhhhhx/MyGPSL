@@ -1,0 +1,29 @@
+compute task bfs(n: int) -> int do
+    var queue: int[] = buffer(n * n, 0)
+    var blocked: bool[] = buffer(n * n, false)
+    for i in range(n * n) do
+        blocked[i] = (i * 37 + i // n * 13) % 17 == 5
+    end
+    blocked[0] = true
+    var head = 0
+    var tail = 1
+    let steps: int[] = [-n, n, -1, 1]
+    while head < tail do
+        let p = queue[head]
+        head += 1
+        for d in range(4) do
+            let q = p + steps[d]
+            when q < 0 or q >= n * n do continue end
+            when d >= 2 and p // n != q // n do continue end
+            when not blocked[q] do
+                blocked[q] = true
+                queue[tail] = q
+                tail += 1
+            end
+        end
+    end
+    return tail
+end
+
+let size = int(read())
+print(bfs(size))

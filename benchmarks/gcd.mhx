@@ -1,0 +1,21 @@
+compute task gcd(a: int, b: int) -> int do
+    var x = a
+    var y = b
+    while y != 0 do
+        let r = x % y
+        x = y
+        y = r
+    end
+    return x
+end
+
+compute task batch_gcd(n: int) -> int do
+    var total = 0
+    for i in range(n) do
+        total += gcd(i * 97 + 101, i * 53 + 79)
+    end
+    return total
+end
+
+let size = int(read())
+print(batch_gcd(size))

@@ -1,0 +1,10 @@
+compute task factorial(n: int) -> int do
+    var result = 1
+    for i in range(2, n + 1) do
+        result = result * i
+    end
+    return result
+end
+
+let size = int(read())
+print(factorial(size))

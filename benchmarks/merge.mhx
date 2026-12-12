@@ -1,0 +1,49 @@
+compute task sorted_values(n: int) -> int[] do
+    var a = buffer(n, 0)
+    var temp = buffer(n, 0)
+    var seed = 17
+    for i in range(n) do
+        seed = seed * 48271 % 2147483647
+        a[i] = seed % 10007
+    end
+    var width = 1
+    while width < n do
+        var start = 0
+        while start < n do
+            var mid = start + width
+            var stop = mid + width
+            when mid > n do mid = n end
+            when stop > n do stop = n end
+            var left = start
+            var right = mid
+            for k in range(start, stop) do
+                when left < mid and (right >= stop or a[left] <= a[right]) do
+                    temp[k] = a[left]
+                    left += 1
+                else
+                    temp[k] = a[right]
+                    right += 1
+                end
+            end
+            start = stop
+        end
+        var swap = a
+        a = temp
+        temp = swap
+        width = width * 2
+    end
+    return a
+end
+
+compute task merge(n: int) -> int do
+    let values = sorted_values(n)
+    var total = 0
+    for i in range(n) do
+        when i > 0 and values[i] < values[i - 1] do return -1 end
+        total += (i + 1) * values[i]
+    end
+    return total
+end
+
+let size = int(read())
+print(merge(size))

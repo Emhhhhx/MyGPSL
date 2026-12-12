@@ -4,6 +4,7 @@
 
 | 行为 | 代表夹具 |
 | --- | --- |
+| 七类负载的固定小输入、计算入口计数、阶乘正常命中及溢出回退 | `tools/test.py` 的 `benchmark_checks`，在私有缓存运行 `benchmarks/*.mhx` |
 | 可空标量、枚举、记录和数组、动态契约、别名及默认值 | `nullable`、`nullable_dynamic`、`nullable_typed`、`examples/nullable.mhx` |
 | 非法类型标注和 `mut` 限制 | `nullable_nested`、`nullable_none`、`nullable_element`、`nullable_mut`、`nullable_mismatch` |
 | 非空参数、字段、定型数组、索引和内置函数 | `nullable_argument`、`nullable_field`、`nullable_push`、`nullable_index`、`nullable_builtin` |
@@ -50,6 +51,8 @@
 `tests/test_enums.py` 覆盖各类分隔符及位置、前向引用、不可遮蔽名称、冻结标量、数组和记录复制、动态重绑、比较与短路、读写权限、错误码和计算任务隔离。
 
 `tests/test_inspection.py` 逐字节比较导出单元和 JIT 源码，检查互递归依赖、旧缓存键兼容性与缺失信息。用不可加载的占位文件验证 `hit` 只看文件是否存在，并监测输入读取、解释器创建、启动子进程、加载动态库和创建目录等操作。
+
+`tests/test_benchmark.py` 覆盖参数筛选、错误结果拒绝、批次归一化、中位数、计数解析、临时缓存隔离和计时前后的转译源码一致性。快速解释模式实跑全部小输入并读取 JSON。发布数据测试复核[原始样本](benchmark-results.json)中的原生计数、阶乘精确结果和数组分段。`python tools/benchmark.py --quick` 另行实跑四组实现及探针，正式复测去掉 `--quick`。各项只校验结果、路径与测量完整性，不设加速比门槛。
 
 `constructor_type`、`result_type`、`array_element_type` 从运行时错误迁移为静态错误，分别由同前缀的 `_dynamic` 夹具保留原运行时断言。`field_type`、`array_result_type`、`split_empty_type`、`slice_empty_type` 和 `default_typed` 均通过未标注的 `var` 访问，仍断言运行时错误。五类静态失败都有前置 `print` 的用例，黑盒测试要求整个脚本的标准输出为空。
 

@@ -1,0 +1,31 @@
+compute task product(n: int) -> int[] do
+    var a = buffer(n * n, 0)
+    var b = buffer(n * n, 0)
+    var c = buffer(n * n, 0)
+    for p in range(n * n) do
+        a[p] = (p * 7 + 3) % 31
+        b[p] = (p * 11 + 5) % 37
+    end
+    for i in range(n) do
+        for j in range(n) do
+            var cell = 0
+            for k in range(n) do
+                cell += a[i * n + k] * b[k * n + j]
+            end
+            c[i * n + j] = cell
+        end
+    end
+    return c
+end
+
+compute task matrix(n: int) -> int do
+    let values = product(n)
+    var total = 0
+    for i in range(len(values)) do
+        total += (i + 1) * values[i]
+    end
+    return total
+end
+
+let size = int(read())
+print(matrix(size))

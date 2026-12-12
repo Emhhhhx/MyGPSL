@@ -540,5 +540,5 @@ assert(wide[0] == 9223372036854775808, "expected an exact array result after ove
 
 1.  **解释器核心（任务 1）**：`mhx/syntax.py` 包含词法分析与递归下降解析，`mhx/checker.py` 做静态预检，`mhx/runtime.py` 解释 AST，`mhx/jit_cpp.py` 转译并加载动态库。
 2.  **黑盒测试集（任务 2）**：`python tools/test.py` 通过公开 CLI 运行 `tests/*.mhx`，核对输出、错误码与退出状态。加入 `--require-native` 要求实际覆盖 C++ 路径。
-3.  **性能对比基准（任务 3）**：`python tools/benchmark.py` 核对等价筛法的结果并为纯 Python、MHX 通用与 MHX C++ 模式计时。
+3.  **性能对比基准（任务 3）**。`python tools/benchmark.py --quick` 对七类负载核对 Python、MHX 通用、MHX 原生和手写 C++17 的结果。省略 `--quick` 进行正式测量。`clock_ms()` 包围的计算调用包含任务分派、参数编组和结果交付。`--stats` 逐入口核对缓存和溢出重算。计时范围与实测结果见[性能报告](performance.md)。
 4.  **Agent 指南与 200+ 行应用（任务 4 & 5）**：`skills/mhx/SKILL.md` 提供语言速查与排错方法，`apps/sokoban/main.mhx` 是可运行并回放验证的终端推箱子应用。
