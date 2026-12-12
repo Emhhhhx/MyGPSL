@@ -1,0 +1,4 @@
+print("must not run")
+task update(mut xs: int[]) do
+    xs[0] = "x"
+end

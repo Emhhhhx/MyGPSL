@@ -1,0 +1,3 @@
+record Player { scores: int[] }
+var p: Player = Player([])
+push(mut p.scores, 1 < 2)

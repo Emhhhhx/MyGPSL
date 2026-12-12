@@ -461,6 +461,17 @@ class Interpreter:
         match name:
             case "read":
                 return self.stdin.readline().removesuffix("\n").removesuffix("\r")
+            case "read_line":
+                line = self.stdin.readline()
+                if not line:
+                    return None
+                # A universal-newline stream can split a line at a bare CR.
+                parts = []
+                while line.endswith("\r"):
+                    parts.append(line)
+                    line = self.stdin.readline()
+                parts.append(line.removesuffix("\r\n").removesuffix("\n"))
+                return "".join(parts)
             case "print":
                 print(display(values[0]), file=self.stdout)
             case "str":

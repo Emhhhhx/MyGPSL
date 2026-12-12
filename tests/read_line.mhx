@@ -1,0 +1,7 @@
+assert(read() == "", "read empty line")
+assert(read_line() == "", "read_line empty line")
+assert(read_line() == " \t文本\t ", "preserve whitespace")
+assert(read_line() == "last", "unterminated final line")
+assert(read_line() == none and read_line() == none, "repeated EOF")
+assert(read() == "" and read() == "", "legacy EOF")
+print("input ok")

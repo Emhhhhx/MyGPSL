@@ -1,0 +1,4 @@
+record Player { hp: int, scores: int[] }
+record Team { player: Player }
+let flag = false
+Team(Player(1, scores: [1, flag]))

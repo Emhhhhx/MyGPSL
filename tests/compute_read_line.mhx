@@ -1,0 +1,3 @@
+compute task f() -> none do
+    read_line()
+end

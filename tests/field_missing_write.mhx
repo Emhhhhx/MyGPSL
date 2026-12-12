@@ -1,0 +1,4 @@
+record Player { hp: int }
+record Team { player: Player }
+var team: Team = Team(Player(1))
+team.player.missing = 1

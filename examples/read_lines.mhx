@@ -1,0 +1,11 @@
+while true do
+    let line = read_line()
+    when line == none do
+        print("EOF")
+        break
+    elif line == "" do
+        print("Empty")
+    else
+        print(line)
+    end
+end

@@ -1,0 +1,5 @@
+task f() -> int do
+    var value = false
+    return value
+end
+f()

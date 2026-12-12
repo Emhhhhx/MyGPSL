@@ -1,9 +1,16 @@
-# MHX v0.3 黑盒覆盖索引
+# MHX v0.4 黑盒覆盖索引
 
 一键入口为 `python tools/test.py`。在有工具链的环境加 `--require-native`，同时验证通用、自动和原生模式。测试经 `python -m mhx` 运行，核对退出状态、完整标准输出、错误类别及错误码、源文件位置和指定探针的执行计数。
 
 | 行为 | 代表夹具 |
 | --- | --- |
+| `read()` 兼容性、`read_line()` 空行、空白、末行与连续 EOF、参数数量、非空契约、计算门禁 | `examples/read_lines.mhx`、`read_line`、`eof_input`、`read_line_args`、`read_line_nonnull`、`compute_read_line` |
+| 普通代码已知类型的合法构造、返回、字段、数组、运算及动态重绑 | `known_types`、`basics`、`contracts` |
+| 位置、具名、混合与嵌套构造冲突和动态对照 | `constructor_type`、`constructor_named_type`、`constructor_nested_type`、`constructor_dynamic` |
+| 返回值与数组字面量冲突和动态对照 | `result_type`、`result_array_type`、`result_dynamic` |
+| 数组形参下标写入、字段数组追加、动态写入 | `array_index_type`、`array_field_push`、`array_element_type`、`array_index_dynamic`、`array_element_dynamic` |
+| 函数返回记录及嵌套记录的字段读写、动态字段 | `field_missing_read`、`field_missing_write`、`field_missing_dynamic` |
+| 算术、大小比较、负号、复合赋值和动态对照 | `operation_type`、`order_type`、`negate_type`、`compound_type`、`operation_dynamic` |
 | 带符号十进制、判空、严格转换、分词与子串、数组切片和混合元素查找 | `text_arrays`、`parse_type`、`parse_nonnull`、`invalid_decimal`、`split_empty_type`、`slice_bool`、`slice_empty_type`、`contains_type`、`examples/commands.mhx` |
 | 浅复制、嵌套记录与已有只读视图 | `text_arrays`、`slice_nested`、`slice_existing` |
 | 位置、具名和混合构造、求值顺序、共享来源隔离、默认值作用域与定型 | `defaults`、`default_*`、`named_*`、`examples/player.mhx` |
@@ -22,4 +29,6 @@
 | 原生不可用时的公开 CLI 行为 | 用不存在的 `CXX` 运行夹具，检查自动模式仍有输出，强制原生返回 2 |
 | 推箱子全程交互与课程行数 | `sokoban-demo.in`、`sokoban-demo.out`、`apps/sokoban/main.mhx` |
 
-另运行 `python -m unittest discover -s tests -v` 检查 `tests/test_enhancements.py`，覆盖共享可变结果、循环引用、只读权限、静态检查提前退出和分派计数。
+`constructor_type`、`result_type`、`array_element_type` 从运行时错误迁移为静态错误，分别由同前缀的 `_dynamic` 夹具保留原运行时断言。`field_type`、`array_result_type`、`split_empty_type`、`slice_empty_type` 和 `default_typed` 均通过未标注的 `var` 访问，仍断言运行时错误。五类静态失败都有前置 `print` 的用例，黑盒测试要求整个脚本的标准输出为空。
+
+另运行 `python -m unittest discover -s tests -v`。`tests/test_enhancements.py` 覆盖共享可变结果、循环引用、只读权限、静态检查提前退出和分派计数。`tests/test_precheck.py` 用原始字节验证 CLI 混合 LF、CRLF 和单独回车，另检查静态未知与 `none`、权限优先级、五类预检及其动态对照和短路求值。

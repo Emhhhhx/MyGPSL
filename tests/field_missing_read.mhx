@@ -1,0 +1,4 @@
+print("must not run")
+record Player { hp: int }
+task player() -> Player do return Player(1) end
+print(player().missing)

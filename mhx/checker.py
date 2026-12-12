@@ -6,7 +6,7 @@ from . import syntax as s
 
 
 BUILTINS = {
-    "print": ((False,),), "read": ((),), "len": ((False,),),
+    "print": ((False,),), "read": ((),), "read_line": ((),), "len": ((False,),),
     "buffer": ((False, False),), "range": ((False,), (False, False)),
     "push": ((True, False),), "pop": ((True,),), "clone": ((False,),),
     "str": ((False,),), "int": ((False,),), "assert": ((False, False),),
@@ -39,6 +39,10 @@ def result_of(function):
 
 def is_array(typ):
     return typ is not None and typ.endswith("[]")
+
+
+def element_type(typ):
+    return typ[:-2] if is_array(typ) and typ != "any[]" else None
 
 
 @dataclass
@@ -103,7 +107,9 @@ class Checker:
         for record in self.records.values():
             for field in record.fields:
                 if field.default is not None:
-                    self.check_default(field.default, type_of(field.annotation))
+                    expected = type_of(field.annotation)
+                    self.expression(field.default, expected)
+                    self.check_type(field.default, expected)
         self.in_default = False
         for task in self.tasks.values():
             self.function = task
@@ -289,6 +295,10 @@ class Checker:
                     self.require(node.value, actual, "int" if node.op != "=" else typ)
                     if node.op != "=":
                         self.require(node.target, typ, "int")
+                elif node.op != "=":
+                    self.check_operation(node, typ, actual)
+                elif isinstance(node.target, s.Index):
+                    self.check_type(node.value, element_type(self.types[node.target.base]))
             case s.Expression():
                 self.expression(node.value)
             case s.When():
@@ -308,9 +318,8 @@ class Checker:
                     sequence = self.expression(node.sequence, allow_range=True)
                     if self.compute and not (sequence == "<range>" or sequence in {"int[]", "bool[]"}):
                         self.impure(node.sequence.site, "compute for expects range or typed array")
-                    item = "int" if sequence == "<range>" else "str" if sequence == "str" else (
-                        sequence[:-2] if is_array(sequence) and sequence != "any[]" else None
-                    )
+                    item = ("int" if sequence == "<range>" else
+                            "str" if sequence == "str" else element_type(sequence))
                 else:
                     self.condition(node.test)
                 self.loop_depth += 1
@@ -334,6 +343,8 @@ class Checker:
                     fail(node.site, "E_RETURN_TYPE", f"task returning {expected} cannot return {actual}")
                 if self.compute:
                     self.require(node, actual, expected)
+                elif node.value is not None:
+                    self.check_type(node.value, expected, "E_RETURN_TYPE", node.site)
                 return {"return"}
         return {"next"}
 
@@ -380,7 +391,7 @@ class Checker:
             case s.Name():
                 return self.resolve(node).type
             case s.Array():
-                element = expected[:-2] if is_array(expected) and expected != "any[]" else None
+                element = element_type(expected)
                 items = [self.expression(item) for item in node.items]
                 if self.compute:
                     if element is None or element not in {"int", "bool"}:
@@ -393,7 +404,7 @@ class Checker:
                 if self.compute:
                     self.impure(node.site, "record fields are not allowed in compute tasks")
                 base = self.expression(node.base)
-                if self.in_default and base in self.fields and node.name not in self.fields[base]:
+                if base in self.fields and node.name not in self.fields[base]:
                     fail(node.site, "E_UNDECLARED", f"unknown field {node.name!r} of {base}")
                 return self.fields.get(base, {}).get(node.name)
             case s.Index():
@@ -403,12 +414,14 @@ class Checker:
                     if base not in {"int[]", "bool[]"}:
                         self.impure(node.site, "compute indexing requires a typed array")
                     self.require(node.index, index, "int")
-                return base[:-2] if is_array(base) and base != "any[]" else "str" if base == "str" else None
+                return "str" if base == "str" else element_type(base)
             case s.Unary():
                 expected = "bool" if node.op == "not" else "int"
                 actual = self.expression(node.value)
                 if self.compute:
                     self.require(node.value, actual, expected)
+                elif node.op == "-":
+                    self.check_type(node.value, "int", site=node.site)
                 return expected
             case s.Binary():
                 left = self.expression(node.left)
@@ -427,6 +440,8 @@ class Checker:
                 if self.compute:
                     self.require(node.left, left, "int")
                     self.require(node.right, right, "int")
+                else:
+                    self.check_operation(node, left, right)
                 if node.op in s.COMPARISONS:
                     return "bool"
                 return left if node.op == "+" and left == right else (
@@ -435,20 +450,29 @@ class Checker:
             case s.Call():
                 return self.call(node)
 
-    def check_default(self, node, expected):
-        actual = self.expression(node, expected)
-        if isinstance(node, s.Array) and is_array(expected) and expected != "any[]":
+    def check_type(self, node, expected, code="E_TYPE_MISMATCH", site=None):
+        """Check a previously visited expression without narrowing dynamic values."""
+        actual = self.types[node]
+        if expected is None or actual is None:
+            return
+        # A literal inherits its contextual array type even before checking its items.
+        element = element_type(expected)
+        if isinstance(node, s.Array) and element is not None:
             for item in node.items:
-                self.check_default_type(item, self.types[item], expected[:-2])
-        self.check_default_type(node, actual, expected)
-
-    @staticmethod
-    def check_default_type(node, actual, expected):
-        if actual is None or actual == expected:
+                self.check_type(item, element, code)
+        if actual == expected:
             return
         if is_array(actual) and is_array(expected) and "any[]" in (actual, expected):
             return
-        fail(node.site, "E_TYPE_MISMATCH", f"field default expects {expected}, got {actual}")
+        fail(site or node.site, code, f"expected {expected}, got {actual}")
+
+    @staticmethod
+    def check_operation(node, left, right):
+        if left is None or right is None or left == right == "int":
+            return
+        if left == right == "str" and (node.op in ("+", "+=") or node.op in s.COMPARISONS):
+            return
+        fail(node.site, "E_TYPE_MISMATCH", f"cannot apply {node.op} to {left} and {right}")
 
     def constructor(self, node, record):
         # Store source indices so argument evaluation never follows field order.
@@ -472,10 +496,8 @@ class Checker:
                 fail(arg.site, "E_MUT_MISMATCH", "unexpected mut argument")
             indices[field] = index
             expected = self.fields[record.name][field]
-            if self.in_default:
-                self.check_default(arg.value, expected)
-            else:
-                self.expression(arg.value, expected)
+            self.expression(arg.value, expected)
+            self.check_type(arg.value, expected)
         for field in record.fields:
             if field.name not in indices and field.default is None:
                 fail(node.site, "E_ARG_COUNT", f"missing required field {field.name!r} of {record.name}")
@@ -527,6 +549,8 @@ class Checker:
                 self.require(arg.value, actual, annotation)
             actuals.append(actual)
 
+        if name == "push":
+            self.check_type(node.args[1].value, element_type(actuals[0]))
         if name == "slice" or (self.in_default and name == "clone"):
             return actuals[0]
         if name == "buffer":

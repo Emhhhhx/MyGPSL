@@ -1,11 +1,11 @@
-# MHX 编程语言正式设计规范（v0.3）
+# MHX 编程语言正式设计规范（v0.4）
 
 > **核心理念：外层 Python，边界与核心 C++**
 > MHX 是一门解释型通用脚本语言。日常胶水代码保持 Python 式的低噪音动态写法，接口与数据结构执行 C++ 式的严格契约，计算密集型热点通过 `compute task` 下沉至原生 64 位快路径执行，并在溢出时自动无损回退至任意精度解释器重算。
 
 ---
 
-本文定义仓库当前实现的 MHX v0.3。
+本文定义仓库当前实现的 MHX v0.4。
 
 ## 一、三层架构定位
 
@@ -99,7 +99,7 @@ MHX 将变量声明与函数参数统一在同一套**传递式深度只读（Tr
     *   否则在同一逻辑行内解析 `Expr`（需跨行返回长表达式时，用圆括号 `return (\n ... \n)` 包裹）。
 *   **返回类型匹配规则**：
     *   函数省略 `-> Type` 等价于显式声明 `-> none`。
-    *   返回类型为 `-> none` 时：允许执行至 `end` 隐式返回 `none`，允许裸 `return` 或 `return none`；返回非 `none` 表达式时静态报错 `E_RETURN_TYPE`。
+    *   返回类型为 `-> none` 时，允许执行至 `end` 隐式返回 `none`，允许裸 `return` 或 `return none`。已知非 `none` 的返回值静态报 `E_RETURN_TYPE`。
     *   返回类型为具体类型 `-> T`（`T` 非 `none`）时：禁止裸 `return` 与 `return none`（静态报错 `E_RETURN_TYPE`），且所有控制流路径必须到达 `return`（缺失时静态报错 `E_MISSING_RETURN`）。
 
 ### 3. 正式 EBNF 文法（适配递归下降解析器）
@@ -195,6 +195,8 @@ SEP            := (NEWLINE | ";")+
 
 MHX 解释器采用两阶段执行管线：先完成词法分析、语法分析与**运行前静态预检**，任一失败即拒绝启动；全部通过后再由**运行时检查**兜底动态语义与安全边界。
 
+普通代码中，静态类型信息来自字面量、可推断的 `let`、显式类型标注、记录字段、已知返回类型的调用和运算结果。未标注的 `var` 始终按未知类型处理，即使初值来自定型数组或记录构造。`var x = 1` 后仍可依次执行 `x = "hello"` 和 `x = true`。`read_line()` 与 `parse_int()` 的结果也按未知类型处理。未知类型的值在运行时接受契约检查，包括 `-> none` 的返回值检查。
+
 ### 阶段一：运行前静态预检（启动前拦截）
 
 | 检查类别 | 具体拦截规则 | 错误码 |
@@ -202,8 +204,11 @@ MHX 解释器采用两阶段执行管线：先完成词法分析、语法分析�
 | **语法与块结构** | 词法非法、括号未闭合、`when`/`while`/`for`/`task` 缺少配对 `end` 或多余 `end`。 | `E_SYNTAX` |
 | **名称与作用域** | 引用未声明的变量、函数或 `record`；同块内重复声明变量；顶层重复定义同名 `task`/`record`；在 `task` 内读写顶层 `var`。 | `E_UNDECLARED` / `E_REDECLARED` / `E_GLOBAL_VAR` |
 | **控制流合法性** | `return` 出现在函数体外；`break` 或 `continue` 出现在循环体外。 | `E_CONTROL_FLOW` |
-| **记录构造** | 未知字段、重复赋值、位置参数过多或缺少必填字段、具名参数后接位置参数或在非构造调用中具名、可判定的默认值类型冲突。 | `E_UNDECLARED` / `E_REDECLARED` / `E_ARG_COUNT` / `E_SYNTAX` / `E_TYPE_MISMATCH` |
-| **返回契约检查** | `-> none` 返回非 `none` 值；`-> T` 使用裸 `return` / `return none` 或存在遗漏返回的控制流路径。 | `E_RETURN_TYPE` / `E_MISSING_RETURN` |
+| **记录构造** | 未知字段、重复赋值、位置参数过多或缺少必填字段、具名参数后接位置参数或在非构造调用中具名。位置参数、具名参数和默认值均检查已知的类型冲突，包括数组字面量中的元素与嵌套构造。 | `E_UNDECLARED` / `E_REDECLARED` / `E_ARG_COUNT` / `E_SYNTAX` / `E_TYPE_MISMATCH` |
+| **字段访问** | 在已知记录上读写未声明的字段，包括嵌套路径和函数返回的记录。 | `E_UNDECLARED` |
+| **返回契约检查** | 普通任务返回已知与声明不兼容的值，包括定型数组字面量中的错误元素。具体返回类型禁止裸 `return`、`return none` 和遗漏返回的路径。 | `E_RETURN_TYPE` / `E_MISSING_RETURN` |
+| **定型数组写入** | 下标赋值和 `push(mut xs, value)` 向已知 `T[]` 写入已知不匹配的元素。`any[]` 元素类型留到运行时检查。 | `E_TYPE_MISMATCH` |
+| **算术和大小比较** | 已知操作数违反第四节的运算规则，包括一元负号、`+=` 和 `-=`。判等与布尔短路规则保持不变。 | `E_TYPE_MISMATCH` |
 | **`let` 深度不可变契约** | 对 `let` 变量或其字段/下标执行赋值，或将其（或其子路径）作为 `mut` 实参传出。 | `E_IMMUTABLE_VAR` |
 | **`mut` 双向对称性** | 实参数量不匹配；形参要求 `mut` 但调用处漏写 `mut`；形参未标 `mut` 但调用处多写 `mut`。 | `E_ARG_COUNT` / `E_MUT_MISMATCH` |
 | **只读参数直接写入** | 函数体内直接对非 `mut` 形参或其字段/下标赋值，或将其作为 `mut` 实参转发。 | `E_READONLY_PARAM` |
@@ -229,7 +234,7 @@ MHX 解释器采用两阶段执行管线：先完成词法分析、语法分析�
 
 *   **允许类型**：`int`、`bool`、`int[]`、`bool[]`（返回值可为 `int`、`bool`、`int[]`、`bool[]` 或 `none`）。
 *   **允许调用**：仅允许调用其他 `compute task` 以及纯内置函数 `len`、`range`、`buffer`。
-    *   调用 `parse_int`、`trim`、`split`、`slice`、`contains` 或构造 `record` 均静态报 `E_COMPUTE_IMPURE`。
+    *   调用 `read`、`read_line`、`parse_int`、`trim`、`split`、`slice`、`contains` 或构造 `record` 均静态报 `E_COMPUTE_IMPURE`。
 *   **局部可写数组（调用帧内隔离）**：
     *   允许使用 `buffer(size, init)` 或定型数组字面量创建局部 `var` 数组（如 `var flags: int[] = buffer(n + 1, 1)`）。
     *   允许对局部 `var` 数组执行下标读写（`flags[i] = 0`）。执行过程中，局部数组由当前调用帧持有。成功返回时按下一节的规则交付数组结果。
@@ -258,7 +263,8 @@ MHX 解释器采用两阶段执行管线：先完成词法分析、语法分析�
 | 内置函数签名 | 说明 | `compute task` 可用 |
 | :--- | :--- | :---: |
 | `print(value)` | 输出任意值的字符串表示并换行，返回 `none`。 | 否 |
-| `read()` | 从标准输入读取一行文本（去掉末尾换行符），遇 EOF 返回 `""`。 | 否 |
+| `read()` | 从标准输入读取一行文本（去掉末尾换行符），遇空行或 EOF 均返回 `""`。 | 否 |
+| `read_line()` | 零参数，读取一行 `str`，仅去掉行尾 `\r\n` 或 `\n`。空行返回 `""`，普通空格、制表符和没有换行符的末行完整保留。每次读到 EOF 都返回 `none`。传入位置参数报 `E_ARG_COUNT`。 | 否 |
 | `len(x)` | 返回数组长度或字符串字符数（`int`）。 | 是（仅数组） |
 | `buffer(size, init)` | 创建长度为 `size`、初值全为 `init` 的定型数组 `T[]`（`size` 小于 0 报错 `E_INVALID_ARG`）。 | 是（`init` 为 `int` 或 `bool`） |
 | `range(end)` / `range(start, end)` | 生成半开区间 `[start, end)` 的整数序列，专用于 `for ... in` 遍历。 | 是 |
@@ -277,7 +283,7 @@ MHX 解释器采用两阶段执行管线：先完成词法分析、语法分析�
 
 ---
 
-这五个函数均不修改实参。数组操作接受动态数组、定型数组和它们的只读视图。类型错误报 `E_INVALID_ARG`，`bool` 不能充当整数。`parse_int` 返回的 `none` 仍受具体类型非空约束。
+`parse_int`、`trim`、`split`、`slice` 和 `contains` 均不修改实参。其中的数组操作接受动态数组、定型数组和它们的只读视图。类型错误报 `E_INVALID_ARG`，`bool` 不能充当整数。`parse_int` 与 `read_line` 返回的 `none` 仍受具体类型非空约束。
 
 ## 八、命令行与统一错误输出格式
 

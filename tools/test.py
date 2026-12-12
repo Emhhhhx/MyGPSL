@@ -1,4 +1,4 @@
-"""Run v0.3 black-box cases against python -m mhx."""
+"""Run v0.4 black-box cases against python -m mhx."""
 
 import argparse
 from dataclasses import dataclass, field
@@ -83,44 +83,53 @@ def fixture(name, **settings):
 STATIC = {
     "E_SYNTAX": ("no_separator", "invalid_target", "unknown_escape", "eof_syntax",
                  "chain_comparison", "extra_end", "named_order", "named_builtin", "named_task"),
-    "E_UNDECLARED": ("scope", "unknown_callable", "named_unknown", "default_unknown"),
+    "E_UNDECLARED": ("scope", "unknown_callable", "named_unknown", "default_unknown",
+                     "field_missing_read", "field_missing_write"),
     "E_REDECLARED": ("duplicate_binding", "duplicate_field", "named_duplicate", "named_overlap"),
     "E_TYPE_MISMATCH": ("annotated_bool", "when_type", "while_type", "none_binding", "array_condition",
-                        "default_type"),
+                        "default_type", "constructor_type", "constructor_named_type",
+                        "constructor_nested_type", "array_element_type", "array_index_type",
+                        "array_field_push", "operation_type", "order_type", "negate_type", "compound_type"),
     "E_IMMUTABLE_VAR": ("let_write", "let_mut", "for_immutable"),
     "E_READONLY_PARAM": ("readonly_field", "readonly_forward", "readonly_pop"),
     "E_MUT_MISMATCH": ("missing_mut", "unexpected_mut"),
-    "E_ARG_COUNT": ("arg_count", "named_missing", "named_excess"),
+    "E_ARG_COUNT": ("arg_count", "named_missing", "named_excess", "read_line_args"),
     "E_GLOBAL_VAR": ("global_var", "default_var"),
     "E_CONTROL_FLOW": ("outside_return", "break_outside", "continue_outside"),
     "E_MISSING_RETURN": ("missing_result", "compute_fallthrough", "typed_forever"),
-    "E_RETURN_TYPE": ("return_value_none_contract", "return_bare_concrete", "return_explicit_none"),
+    "E_RETURN_TYPE": ("return_value_none_contract", "return_bare_concrete", "return_explicit_none",
+                      "result_type", "result_array_type"),
     "E_COMPUTE_IMPURE": (
         "compute_external", "compute_global_write", "compute_io", "compute_other_task",
         "compute_param_write", "compute_bad_result", "compute_missing_annotation", "compute_mut",
         "compute_local_type", "compute_bool_condition", "compute_alias_write", "compute_untyped_array",
         "compute_missing_result_annotation", "compute_parse_int", "compute_trim", "compute_split",
-        "compute_slice", "compute_contains", "compute_record",
+        "compute_slice", "compute_contains", "compute_record", "compute_read_line",
     ),
 }
 RUNTIME = {
     "E_STRICT_BOOL": ("not_type", "and_type", "or_type", "while_dynamic_type"),
-    "E_RUNTIME_TYPE": ("annotated_update", "field_type", "constructor_type", "result_type",
+    "E_RUNTIME_TYPE": ("annotated_update", "field_type", "constructor_dynamic", "result_dynamic",
                        "arg_type", "none_dynamic", "compute_array_type", "compute_array_late_change",
-                       "parse_nonnull", "default_dynamic"),
+                       "parse_nonnull", "default_dynamic", "read_line_nonnull"),
     "E_UNDECLARED": ("default_early",),
     "E_INDEX_OOB": ("index_negative", "index_end", "pop_empty"),
     "E_INVALID_ARG": ("index_bool", "string_write", "invalid_decimal", "parse_type",
-                      "slice_bool", "contains_type"),
-    "E_INVALID_OP": ("invalid_equality",),
+                      "slice_bool", "contains_type", "field_missing_dynamic"),
+    "E_INVALID_OP": ("invalid_equality", "operation_dynamic"),
     "E_DIV_ZERO": ("divide_zero",),
     "E_READONLY_VIEW": ("readonly_alias", "readonly_return", "readonly_container",
                         "let_alias", "readonly_alias_mut", "slice_nested", "slice_existing",
                         "default_readonly"),
-    "E_ARRAY_ELEM_TYPE": ("array_element_type", "split_empty_type", "slice_empty_type", "default_typed"),
+    "E_ARRAY_ELEM_TYPE": ("array_element_dynamic", "array_index_dynamic", "split_empty_type",
+                          "slice_empty_type", "default_typed"),
     "E_ASSERT_FAIL": ("clock_assert",),
 }
-SITES = {"unknown_escape": (1, 9), "let_write": (3, 1), "outside_return": (1, 1)}
+SITES = {
+    "unknown_escape": (1, 9), "let_write": (3, 1), "outside_return": (1, 1),
+    "constructor_type": (2, 8), "result_type": (1, 20), "array_element_type": (2, 17),
+    "field_missing_read": (4, 15), "operation_type": (3, 12), "read_line_args": (2, 1),
+}
 WIDE_OUTPUT = (
     "30\n9223372036854775808\n-9223372036854775809\n9223372036854775820\n"
     "-9223372036854775809\n9223372036854775808\n-9223372036854775808\n9223372036854775808\n"
@@ -193,6 +202,14 @@ def main():
     missing = {"CXX": str(ROOT / "build" / "missing-mhx-compiler")}
     cases = [
         Case("examples/hello.mhx", "Hello, MHX!\n"),
+        Case("examples/read_lines.mhx", "first\nEmpty\nlast\nEOF\n", "first\n\nlast"),
+        Case("examples/read_lines.mhx", "EOF\n"),
+        fixture("read_line", stdout="input ok\n", stdin="\n\n \t文本\t \nlast"),
+        fixture("read_line_nonnull", stdout="ok\n", stdin="ok\n"),
+        fixture("read_line", check_only=True),
+        fixture("known_types", stdout="[true, ab]\n"),
+        fixture("operation_type", check_only=True, error=("StaticError", "E_TYPE_MISMATCH"),
+                site=SITES["operation_type"]),
         Case("examples/commands.mhx", "move 3 -4\n", "  move   +3 -4\n"),
         Case("examples/commands.mhx", "invalid coordinates\n", "jump 1 ?\n"),
         fixture("text_arrays", stdout="text and arrays ok\n"),

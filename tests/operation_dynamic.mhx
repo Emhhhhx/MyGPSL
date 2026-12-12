@@ -1,0 +1,2 @@
+var flag = true
+print(flag + 1)

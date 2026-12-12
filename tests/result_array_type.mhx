@@ -1,0 +1,2 @@
+print("must not run")
+task flags() -> bool[] do return [true, 1] end

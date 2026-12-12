@@ -1,6 +1,6 @@
-# MHX v0.3 开发指南
+# MHX v0.4 开发指南
 
-语言行为由 [v0.3 规范](language-v0.3.md) 定义。仓库根目录下使用 `python -m mhx [--engine=auto|interp|native] [--check] [--profile] [--stats] <file.mhx>`。MHX 文件及标准输入输出使用 UTF-8。`--check` 在预检后直接返回。`--stats` 只在执行成功时向 `stderr` 输出计算任务计数与总计，字段定义见规范第八节。
+语言行为由 [v0.4 规范](language-v0.3.md) 定义。仓库根目录下使用 `python -m mhx [--engine=auto|interp|native] [--check] [--profile] [--stats] <file.mhx>`。MHX 文件及标准输入输出使用 UTF-8。`--check` 在预检后直接返回。`--stats` 只在执行成功时向 `stderr` 输出计算任务计数与总计，字段定义见规范第八节。
 
 ## 从源码到执行
 
@@ -13,6 +13,16 @@
 | `native/jit_runtime.hpp` | 提供有符号 64 位算术、数组存储、状态码和 C ABI 缓冲区释放函数。 |
 
 静态错误在执行顶层语句之前报告。错误格式为 `[StaticError] file:line:col (CODE) message` 或 `[RuntimeError] file:line:col (CODE) message`，退出码为 1。原生工具链不可用且指定了 `--engine=native` 时退出码为 2。
+
+## 输入与普通代码预检
+
+`read()` 和 `read_line()` 共用输入流。两者遇到空行都返回 `""`，到达 EOF 时分别返回 `""` 和 `none`。`read_line()` 只去掉 LF 或 CRLF。Windows CLI 保留原始行尾，使 `read()` 沿用原来的分行方式，`read_line()` 可以重新拼接被单独回车分开的文本。可用 `@('first', '', 'last') | python -m mhx examples/read_lines.mhx` 查看区别。
+
+`Checker.expression()` 将推断结果存入 `types`。Python `None` 表示静态未知，字符串 `"none"` 表示已知的空值类型。解释器执行时用 Python `None` 表示 MHX 空值。`read_line` 只在 `BUILTINS` 注册零参数签名，与 `parse_int` 一样不指定固定结果类型，也不加入计算白名单。
+
+普通代码未标注的 `var` 保持未知。`check_type()` 复用已经访问过的表达式类型，检查字段默认值、构造实参、普通任务返回值、定型数组元素写入及一元负号。数组字面量会先获得上下文类型，因此还需逐项检查已知元素。`check_operation()` 统一检查算术、大小比较和复合赋值。判等与逻辑运算走各自的分支。字段查找在基对象的记录类型已知时检查字段名，写入和 `mut` 传参仍先检查权限。
+
+例如 `record P { hp: int }` 后的 `P(false)` 在执行前报 `E_TYPE_MISMATCH`。改为 `var value = false` 再调用 `P(value)`，预检通过，构造时才报 `E_RUNTIME_TYPE`。排查这类差异时可以分别运行 `python -m mhx --check tests/constructor_dynamic.mhx` 和 `python -m mhx tests/constructor_dynamic.mhx`。
 
 数组字面量默认为动态数组。显式数组契约接受元素全部匹配的动态数组，包括空字面量。普通绑定、字段、参数与返回边界定型时保留同一存储及现有只读属性。计算函数将需要定型的动态实参复制为定型输入，以保持纯计算边界。实参从左到右求值，再检查当前数组内容。普通代码借同一存储的另一可写引用更新元素时，从只读视图可观察到该更新。
 

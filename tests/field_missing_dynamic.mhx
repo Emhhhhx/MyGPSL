@@ -1,0 +1,3 @@
+record Player { hp: int }
+var p = Player(100)
+print(p.missing)

@@ -1,22 +1,23 @@
 ---
 name: mhx
-description: 编写、运行和调试 MHX v0.3 程序，处理严格类型、只读权限和 compute task 的 C++ 执行路径。
+description: 编写、运行和调试 MHX v0.4 程序，处理严格类型、只读权限和 compute task 的 C++ 执行路径。
 ---
 
-# 使用 MHX v0.3
+# 使用 MHX v0.4
 
 写脚本前查看 [语言规范](../../docs/language-v0.3.md)。在仓库根目录执行 `python -m mhx <file.mhx>`。
 
 | 操作 | 写法 |
 | --- | --- |
-| 声明与更新 | `let` 深度只读，`var` 可重绑和修改可写对象。用 `=`、`+=`、`-=` 更新。 |
+| 声明与更新 | `let` 深度只读，`var` 可重绑和修改可写对象。普通代码未标注的 `var` 保持动态，需要预检字段和元素时显式标注类型。用 `=`、`+=`、`-=` 更新。 |
 | 结构与流程 | `record Player { name: str, hp: int = 100, tags: str[] = [] }`。函数、循环、条件分支用 `do … end`，分支可以有 `elif` 与 `else`。 |
 | 遍历 | `for x in range(start, end) do … end`，上界不含在内。迭代变量为 `let`。 |
 | 返回 | 省略返回类型等同于 `-> none`。具体类型需要覆盖所有可达的退出路径。裸 `return` 与表达式用换行或分号隔开。 |
 | 权限 | 形参和实参均写 `mut` 才可经该参数修改对象。非 `mut` 参数和 `let` 的嵌套访问保持只读。用 `clone()` 取得独立可修改副本。 |
 | 数组 | `var xs: int[] = []` 从空数组开始定型。用 `push(mut xs, 1)` 或 `xs[0] = 2` 写入。 |
 | 运算 | `//` 向零截断，`%` 与被除数同号。严格使用布尔值。优先级依次为比较、`not`、`and`、`or`。 |
-| 输入输出 | `read()` 返回文本，输入结束返回空串。`int(s)` 与 `parse_int(s)` 均要求字符串，去首尾空白后接受可选正负号和 ASCII 十进制数字。非法文本前者报错，后者返回 `none`，先判空再写入具体类型。 |
+| 逐行输入 | `read()` 遇空行和 EOF 均返回空串。`read_line()` 遇空行返回空串，EOF 返回 `none`，只移除 LF 或 CRLF。需要区分时先判断 `line == none`，再判断 `line == ""`。见 [逐行读取示例](../../examples/read_lines.mhx)。 |
+| 整数解析 | `int(s)` 与 `parse_int(s)` 均要求字符串，去首尾空白后接受可选正负号和 ASCII 十进制数字。非法文本前者报错，后者返回 `none`。`read_line()` 和 `parse_int()` 的结果静态未知，先判空再写入具体类型。 |
 | 文本 | `trim(s)` 去除两端空格、`\t`、`\r`、`\n`。`split(s, "")` 按连续空白分词，`split(s, ",")` 精确切分并保留空字段。空结果也为 `str[]`。 |
 | 切片 | `slice(x, start, end)` 将整数边界截到 `[0, len(x)]`，取左闭右开的字符或元素。数组浅复制保留元素类型，外层可写，从只读视图取出的复合元素及原有只读元素仍只读。 |
 | 查找 | `contains(text, part)` 判断子串。`contains(xs, item)` 跳过复合元素和异类型标量，可查 `none`。`bool` 与 `int` 分开匹配。 |
@@ -46,6 +47,6 @@ print(str(counter.value))
 
 1. 从诊断中的文件、行、列定位表达式，修复后用相同输入重跑。
 2. `E_IMMUTABLE_VAR` 检查 `let` 或迭代变量，`E_READONLY_PARAM` 检查形参。若绑定可写但持有只读视图，`E_READONLY_VIEW` 表明修改前需要合适的可写入口或 `clone()`。
-3. `E_MUT_MISMATCH` 对照签名和调用处，`E_RETURN_TYPE` 检查 `none` 契约，`E_MISSING_RETURN` 检查分支是否可能落到 `end`。
-4. `E_TYPE_MISMATCH` 检查直接字面量，`E_RUNTIME_TYPE` 检查动态值在接口处的类型，`E_ARRAY_ELEM_TYPE` 检查写入元素，`E_STRICT_BOOL` 检查条件和逻辑运算。
+3. `E_MUT_MISMATCH` 对照签名和调用处，`E_RETURN_TYPE` 核对返回表达式与声明类型（含数组元素和 `none`），`E_MISSING_RETURN` 检查分支是否可能落到 `end`。
+4. `E_UNDECLARED` 检查名称和记录字段。`E_TYPE_MISMATCH` 检查字面量、构造实参、定型数组写入、算术与大小比较。运行时遇到 `E_RUNTIME_TYPE` 或 `E_ARRAY_ELEM_TYPE` 时检查动态值，`E_STRICT_BOOL` 检查条件和逻辑运算。
 5. `E_COMPUTE_IMPURE` 检查外部访问、返回类型、调用目标和参数写入。通过 `python -m mhx --engine=native --profile <file.mhx>` 确认是否原生执行或重算。用 `python tools/test.py --require-native` 回归两条路径。

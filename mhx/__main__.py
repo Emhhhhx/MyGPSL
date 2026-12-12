@@ -18,16 +18,23 @@ def diagnostic(path, error):
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="python -m mhx")
+    parser = argparse.ArgumentParser(
+        prog="python -m mhx",
+        epilog='At EOF read_line() returns none and read() returns "". Both return "" for an empty line.',
+    )
     parser.add_argument("--engine", choices=("auto", "interp", "native"), default="auto")
     parser.add_argument("--profile", action="store_true", help="report task timings and native calls")
-    parser.add_argument("--check", action="store_true", help="check syntax and static rules, then exit")
+    parser.add_argument("--check", action="store_true",
+                        help="check syntax, permissions and known type conflicts without running the script")
     parser.add_argument("--stats", action="store_true",
                         help="report compute calls, fallbacks and cache activity on success")
     parser.add_argument("script", type=Path)
     args = parser.parse_args()
     sys.set_int_max_str_digits(0)
-    for stream in (sys.stdin, sys.stdout, sys.stderr):
+    # Keep Windows universal line boundaries for read(), but preserve the
+    # original terminators so read_line() can distinguish a lone CR from CRLF.
+    sys.stdin.reconfigure(encoding="utf-8", newline="" if sys.platform == "win32" else "\n")
+    for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8")
 
     machine = None

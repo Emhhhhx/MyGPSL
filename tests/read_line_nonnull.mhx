@@ -1,0 +1,2 @@
+task next_text() -> str do return read_line() end
+print(next_text())

@@ -1,0 +1,3 @@
+var xs: int[] = [1]
+var value = "x"
+xs[0] = value
