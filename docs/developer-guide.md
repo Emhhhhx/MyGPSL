@@ -1,6 +1,6 @@
 # MHX v0.4 开发指南
 
-语言行为由 [v0.4 规范](language-v0.3.md) 定义。仓库根目录下使用 `python -m mhx [--engine=auto|interp|native] [--check] [--profile] [--stats] <file.mhx>`。MHX 文件及标准输入输出使用 UTF-8。`--check` 在预检后直接返回。`--stats` 只在执行成功时向 `stderr` 输出计算任务计数与总计，字段定义见规范第八节。
+语言行为由 [v0.4 规范](language-v0.3.md) 定义。仓库根目录下使用 `python -m mhx [--engine=auto|interp|native] [--check] [--emit-cpp | --explain] [--profile] [--stats] <file.mhx>`。MHX 文件及标准输入输出使用 UTF-8。`--check` 在预检后直接返回。`--stats` 只在执行成功时向 `stderr` 输出计算任务计数与总计，字段定义见规范第八节。
 
 ## 从源码到执行
 
@@ -25,6 +25,24 @@
 例如 `record P { hp: int }` 后的 `P(false)` 在执行前报 `E_TYPE_MISMATCH`。改为 `var value = false` 再调用 `P(value)`，预检通过，构造时才报 `E_RUNTIME_TYPE`。排查这类差异时可以分别运行 `python -m mhx --check tests/constructor_dynamic.mhx` 和 `python -m mhx tests/constructor_dynamic.mhx`。
 
 数组字面量默认为动态数组。显式数组契约接受元素全部匹配的动态数组，包括空字面量。普通绑定、字段、参数与返回边界定型时保留同一存储及现有只读属性。计算函数将需要定型的动态实参复制为定型输入，以保持纯计算边界。实参从左到右求值，再检查当前数组内容。普通代码借同一存储的另一可写引用更新元素时，从只读视图可观察到该更新。
+
+## 只读查看 C++ 和执行路径
+
+```powershell
+python -m mhx --explain benchmarks/sieve.mhx
+python -m mhx --emit-cpp benchmarks/sieve.mhx
+python -m mhx --explain tests/inspect_compute.mhx
+```
+
+CLI 在 `Checker` 完成后依次处理 `--check`、查看模式和正常执行。查看模式跳过 `Backend` 和 `Interpreter` 的创建。`--emit-cpp` 与 `--explain` 互斥，和其中一个同时使用 `--check` 时没有查看输出。即使指定 `--engine=native --profile --stats` 也不会执行、编译或输出统计。
+
+`Generator.source(entry)` 把支撑头文件原始字节、一个 LF 和 `translate(entry)` 的 UTF-8 字节拼成完整源码。`--emit-cpp` 在各单元外加含入口名的起止标记。检查多入口文件时按标记分别取出源码，每份都有独立的 `mhx_run`。`dependencies()` 对传递依赖按名称去重，互递归函数也只定义一次。
+
+`--explain` 用 `walk()` 遍历当前任务的 AST，读取 `Checker.symbols` 中各个声明的类型，保留嵌套块里同名的独立声明。数组参数只出现在参数列表。`tests/inspect_compute.mhx` 中的 `unused` 即使未被调用，也会列出 `flags`、`sample`、`empty` 和 `work`。
+
+`build_plan()` 为缓存查询和 `Backend.build()` 提供相同的编译器、参数、源码和产物路径。缓存键仍对平台、指针宽度、编译器路径、文件大小、纳秒修改时间及参数列表构成的元组取 `repr`，编码后追加零字节和完整源码，再计算 SHA-256。仅构建路径创建目录、编译和加载库。
+
+`Cache: hit` 仅说明文件存在，`miss` 表示键已知但文件不存在。`unknown` 时可检查 `CXX`、编译器路径和头文件读取权限。原生资格由静态检查决定。要确认动态库确实加载并交付了计算结果，请在正常执行时核对 `--stats` 中的 `cache_hit` 和 `cpp_hits`。
 
 ## 调试 C++ 与回退
 

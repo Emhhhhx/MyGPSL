@@ -43,6 +43,11 @@ print(str(counter.value))
 
 ## 排错
 
+查看计算任务时，在 `--explain` 和 `--emit-cpp` 中选一个。二者均在预检后按名称输出所有计算入口，不运行脚本、不读输入、不编译、不加载库、不写缓存或输出统计。加上 `--check` 会只做预检。
+
+- `python -m mhx --explain benchmarks/sieve.mhx` 显示原生资格、参数、返回类型、嵌套块内的局部数组和溢出策略。`yes` 表示通过静态检查。`hit` 表示库文件存在，`miss` 表示缺少该文件，`unknown` 时检查编译器配置和支撑文件。
+- `python -m mhx --emit-cpp tests/inspect_compute.mhx` 按入口展示完整源码。每对 `BEGIN MHX ENTRY` 与 `END MHX ENTRY` 标记之间的内容可独立编译。多个入口共用导出函数名，请分开处理。
+
 先运行 `python -m mhx --check <file.mhx>`。此模式不执行、不读输入、不编译，也不输出统计。用 `python -m mhx --stats --profile <file.mhx>` 执行并查看 `stderr`。正常结束后的 `stats task` 行按名称排序，`stats total` 为总计。`calls` 排除原生内部互调和溢出重算内部调用。`cpp_hits` 表示交付成功，`overflow_fallbacks` 与 `unavailable_fallbacks` 分别表示整数越界重算和自动降级。`cache_hit` 与 `compiled` 只计磁盘加载成功和本进程编译成功，进程内复用不计。
 
 1. 从诊断中的文件、行、列定位表达式，修复后用相同输入重跑。

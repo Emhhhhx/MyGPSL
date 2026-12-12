@@ -12,6 +12,8 @@ python -m mhx examples/hello.mhx
 'move +3 -4' | python -m mhx examples/commands.mhx
 @('first', '', 'last') | python -m mhx examples/read_lines.mhx
 python -m mhx --check examples/commands.mhx
+python -m mhx --explain benchmarks/sieve.mhx
+python -m mhx --emit-cpp benchmarks/sieve.mhx
 python -m mhx --stats --profile tests/compute_ok.mhx
 python -m mhx apps/sokoban/main.mhx
 ```
@@ -19,6 +21,14 @@ python -m mhx apps/sokoban/main.mhx
 推箱子使用关卡编号选关，W/A/S/D 移动，U 撤销，R 重开，M 返回菜单，Q 退出。完整三关回放输入和期望输出保存在 [tests/sokoban-demo.in](tests/sokoban-demo.in) 与 [tests/sokoban-demo.out](tests/sokoban-demo.out)。
 
 `--check` 只做词法、语法和静态预检，不运行脚本、读取程序输入或编译，优先于统计开关。`--stats` 在正常结束后向 `stderr` 输出按名称排序的计算任务行和总计，区分原生成功、溢出重算、后端不可用、磁盘缓存命中和编译。`stdout` 保留给程序。
+
+## 查看计算任务
+
+`--explain` 按名称列出所有 `compute task`，包括尚未调用的任务。可查看参数、返回类型、局部数组、整数溢出策略和磁盘缓存状态。`yes` 表示通过静态检查。`hit` 表示对应的库文件存在，`miss` 表示尚无该文件，`unknown` 表示编译器或其他必要信息缺失。实际执行次数可用 `--stats` 查看。
+
+`--emit-cpp` 为每个入口输出一份独立的 C++ 源码，含运行时支撑代码、所需计算函数和 C ABI。多入口时按 `BEGIN MHX ENTRY` 和 `END MHX ENTRY` 标记分开编译，每个单元都有自己的 `mhx_run`。
+
+两个开关互斥。它们在预检通过后直接输出到标准输出，即使指定 `--engine=native` 也不运行脚本、不读程序输入、不编译、不加载库、不写缓存或输出统计。`--check` 和其中一个同时使用时只做预检。
 
 ## 普通代码示例
 

@@ -289,10 +289,30 @@ MHX 解释器采用两阶段执行管线：先完成词法分析、语法分析�
 
 ```powershell
 python -m mhx --check examples/commands.mhx
+python -m mhx --emit-cpp benchmarks/sieve.mhx
+python -m mhx --explain benchmarks/sieve.mhx
 python -m mhx --engine=auto --stats --profile tests/compute_ok.mhx
 ```
 
 `--check` 完成词法、语法和全部静态预检后退出，不创建解释器或原生后端、不读取程序输入、不编译。成功返回 0，静态错误返回 1 并输出 `[StaticError]`。文件读取错误仍返回 1 并输出 `[RuntimeError]`。同时指定 `--stats` 或 `--profile` 时均无统计输出。
+
+### 计算任务查看模式
+
+`--emit-cpp` 与 `--explain` 互斥。同时指定两者时由参数解析器拒绝，退出码为 2。`--check` 与任一查看开关组合时只做预检。两种查看模式都先预检整个文件，错误沿用现有诊断和退出码。通过后按名称升序向 `stdout` 输出所有计算任务，包括未调用的任务。没有计算任务时输出 `No compute tasks found.`，退出码为 0。
+
+查看模式不执行顶层语句或任务，不读程序输入，不启动编译器，不加载动态库，不创建或修改编译缓存。`--engine` 不改变查看行为，`--stats` 和 `--profile` 不输出统计。
+
+`--emit-cpp` 为每个入口输出完整的独立转译单元。`// ===== BEGIN MHX ENTRY: name =====` 和 `// ===== END MHX ENTRY: name =====` 之间是正常 JIT 使用的源码，包含运行时支撑代码、入口及其传递依赖和 C ABI。每个函数在一个单元内只定义一次。不同入口各自导出 `mhx_run`，多入口输出需要分别编译。
+
+`--explain` 每个任务输出一组说明，各组用空行分隔。原生资格 `yes` 表示已通过计算子集静态检查。参数按声明顺序列出，返回类型按签名列出。局部数组按源码顺序列出本任务所有块内的数组声明，包括推断类型的声明和未执行的分支。参数与局部数组的空列表均写作 `(none)`。`checked int64` 表示原生整数运算检查溢出，`exact interpreter replay` 表示超出范围时按第六节从最外层计算入口重算。
+
+| `Cache` | 查询结果 |
+| --- | --- |
+| `hit` | 当前缓存键对应的磁盘文件存在。查看时不验证其可加载性。 |
+| `miss` | 能计算缓存键，磁盘上没有对应文件。 |
+| `unknown` | 缺少编译器、支撑源码或其他必要信息，无法确定缓存状态。仍输出其余字段。 |
+
+### 执行统计
 
 `--stats` 在正常结束后将计算任务按名称排序写到 `stderr`，最后一行是总计。没有计算调用时也输出全零总计。程序输出仍写到 `stdout`，`--profile` 可同时使用并保留原有格式。示例格式如下。
 

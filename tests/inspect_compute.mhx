@@ -1,0 +1,30 @@
+compute task twice(n: int) -> int do
+    return inc(inc(n))
+end
+
+compute task unused(xs: int[], enabled: bool) -> bool[] do
+    var flags = buffer(len(xs), false)
+    when enabled do
+        for i in range(len(xs)) do
+            let sample: int[] = [xs[i]]
+            flags[i] = sample[0] > 0
+        end
+    elif len(xs) == 0 do
+        let empty: bool[] = []
+        return empty
+    else
+        while false do
+            var work = buffer(1, 0)
+        end
+    end
+    return flags
+end
+
+compute task inc(n: int) -> int do return n + 1 end
+compute task idle() -> none do return end
+
+task ordinary() do print("ordinary") end
+print("must not run")
+print(read())
+print(read_line())
+print(twice(1))

@@ -1,10 +1,12 @@
 """Lower checked compute ASTs to C++ and call cached libraries through ctypes."""
 
 import ctypes as c
+from dataclasses import dataclass
 import hashlib
 import os
 from pathlib import Path
 import shutil
+from stat import S_ISREG
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -47,6 +49,18 @@ def sequence(expressions, body):
     return f"([&] {{ {initializers} return {body(names)}; }}())"
 
 
+def walk(body):
+    """Visit a task's AST in source order, including nested branch tuples."""
+    nodes = [body]
+    while nodes:
+        node = nodes.pop()
+        if isinstance(node, s.Node):
+            yield node
+            nodes.extend(reversed(vars(node).values()))
+        elif isinstance(node, tuple):
+            nodes.extend(reversed(node))
+
+
 class Generator:
     def __init__(self, checker):
         self.checked = checker
@@ -67,16 +81,20 @@ class Generator:
             if current.name in found:
                 continue
             found[current.name] = current
-            nodes = [current.body]
-            while nodes:
-                node = nodes.pop()
+            for node in walk(current.body):
                 if isinstance(node, s.Call) and node.callee.name in self.checked.tasks:
                     pending.append(self.checked.tasks[node.callee.name])
-                if isinstance(node, s.Node):
-                    nodes.extend(vars(node).values())
-                elif isinstance(node, tuple):
-                    nodes.extend(node)
         return [found[name] for name in sorted(found)]
+
+    def local_arrays(self, task):
+        for node in walk(task.body):
+            if isinstance(node, s.Declaration):
+                typ = self.checked.symbols[node].type
+                if is_array(typ):
+                    yield node.name, typ
+
+    def source(self, entry):
+        return SUPPORT.read_bytes() + b"\n" + self.translate(entry).encode("utf-8")
 
     def translate(self, entry):
         tasks = self.dependencies(entry)
@@ -306,6 +324,50 @@ class Library:
             self.release(c.byref(result))
 
 
+@dataclass
+class BuildPlan:
+    compiler: str
+    flags: list[str]
+    source: bytes
+    path: Path
+
+
+def build_plan(generator, task):
+    """Compute the exact build inputs and artifact path without touching the cache."""
+    compiler = os.environ.get("CXX") or next(
+        (path for name in ("g++", "clang++", "c++") if (path := shutil.which(name))), None
+    )
+    if compiler is None:
+        raise NativeUnavailable("GNU-style C++17 compiler not found. Set CXX to its executable.")
+    compiler = shutil.which(compiler) or compiler
+    flags = ["-std=c++17", "-O3"]
+    if os.name == "nt":
+        flags += ["-shared", "-static-libgcc", "-static-libstdc++"]
+        suffix = ".dll"
+    elif sys.platform == "darwin":
+        flags += ["-dynamiclib", "-fPIC"]
+        suffix = ".dylib"
+    else:
+        flags += ["-shared", "-fPIC"]
+        suffix = ".so"
+
+    source = generator.source(task)
+    stat = Path(compiler).stat()
+    if not S_ISREG(stat.st_mode):
+        raise NativeUnavailable(f"not a compiler file: {compiler}")
+    identity = (sys.platform, c.sizeof(c.c_void_p), compiler, stat.st_size, stat.st_mtime_ns, flags)
+    key = hashlib.sha256(repr(identity).encode() + b"\0" + source).hexdigest()
+    return BuildPlan(compiler, flags, source, CACHE / (key + suffix))
+
+
+def cache_status(generator, task):
+    try:
+        path = build_plan(generator, task).path
+        return "hit" if path.is_file() else "miss"
+    except (NativeUnavailable, OSError):
+        return "unknown"
+
+
 class Backend:
     def __init__(self, checker, *, required=False):
         self.generator = Generator(checker)
@@ -314,36 +376,16 @@ class Backend:
         self.failures = {}
 
     def build(self, task, stats=None):
-        compiler = os.environ.get("CXX") or next(
-            (path for name in ("g++", "clang++", "c++") if (path := shutil.which(name))), None
-        )
-        if compiler is None:
-            raise NativeUnavailable("GNU-style C++17 compiler not found. Set CXX to its executable.")
-        compiler = shutil.which(compiler) or compiler
-        flags = ["-std=c++17", "-O3"]
-        if os.name == "nt":
-            flags += ["-shared", "-static-libgcc", "-static-libstdc++"]
-            suffix = ".dll"
-        elif sys.platform == "darwin":
-            flags += ["-dynamiclib", "-fPIC"]
-            suffix = ".dylib"
-        else:
-            flags += ["-shared", "-fPIC"]
-            suffix = ".so"
-
-        source = SUPPORT.read_bytes() + b"\n" + self.generator.translate(task).encode("utf-8")
-        stat = Path(compiler).stat()
-        identity = (sys.platform, c.sizeof(c.c_void_p), compiler, stat.st_size, stat.st_mtime_ns, flags)
-        key = hashlib.sha256(repr(identity).encode() + b"\0" + source).hexdigest()
+        plan = build_plan(self.generator, task)
+        path = plan.path
         CACHE.mkdir(parents=True, exist_ok=True)
-        path = CACHE / (key + suffix)
         cached = path.is_file()
         if not cached:
             with TemporaryDirectory(dir=CACHE) as directory:
                 cpp = Path(directory) / "entry.cpp"
                 image = Path(directory) / path.name
-                cpp.write_bytes(source)
-                compilation = subprocess.run([compiler, *flags, str(cpp), "-o", str(image)],
+                cpp.write_bytes(plan.source)
+                compilation = subprocess.run([plan.compiler, *plan.flags, str(cpp), "-o", str(image)],
                                              capture_output=True, timeout=120)
                 if compilation.returncode:
                     message = compilation.stderr.decode("utf-8", errors="replace").strip()

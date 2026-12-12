@@ -16,8 +16,11 @@
 | 位置、具名和混合构造、求值顺序、共享来源隔离、默认值作用域与定型 | `defaults`、`default_*`、`named_*`、`examples/player.mhx` |
 | 新内置与记录的计算门禁 | `compute_parse_int`、`compute_trim`、`compute_split`、`compute_slice`、`compute_contains`、`compute_record` |
 | `--check` 无执行、静态错误、语法错误、文件读取错误、统计抑制 | `stats`、`default_type`、`eof_syntax`、不存在的 `missing_file.mhx` |
+| `--emit-cpp` 单入口、排序、独立单元、支撑代码、重复调用去重、未调用入口、C ABI | `benchmarks/sieve.mhx`、`inspect_compute`、`stats` |
+| `--explain` 参数、返回类型、空列表、嵌套条件和循环中的数组、工具链不可用 | `inspect_compute`、不存在的 `CXX` |
+| 查看开关互斥、预检优先、统计抑制、强制原生、无计算任务、静态拒绝 | `inspection_checks()` 检查 `inspect_compute`、`examples/hello.mhx`、`compute_read_line`、`eof_syntax` |
 | `--stats` 任务排序、同名 total、总计、解释调用、原生互调、两类溢出、自动降级、失败无统计 | `stats`、`empty`、`compute_array_alias`、`compute_zero` |
-| 冷编译、进程内复用、跨进程磁盘加载 | `cache_checks()` 在临时工作副本中连续两次用原生模式执行 `stats`，保留仓库缓存 |
+| 冷编译、进程内复用、跨进程磁盘加载 | `cache_checks()` 在临时副本中查询并执行 `stats` 两次。只有 `total` 从 `miss` 变为 `hit`，其依赖 `inc` 及超范围输入的 `alpha` 均保持 `miss`。同时检查目录、产物修改时间和实际编译、加载、回退计数。 |
 | 分隔符、多行定界符、表达式、字符串、EOF | `basics`、`contracts`、`empty`、`eof_input`、`eof_syntax`、`no_final_newline`、`no_separator`、`unknown_escape` |
 | 比较和严格布尔、短路、取反优先级 | `contracts`、`native_bool_result`、`chain_comparison`、`invalid_equality`、`and_type`、`or_type`、`not_type`、`when_type`、`while_dynamic_type` |
 | 块级作用域、控制流、返回及 `none` | `control`、`contracts`、`scope`、`global_var`、`outside_return`、`break_outside`、`continue_outside`、`return_*`、`missing_result`、`none_*` |
@@ -28,6 +31,8 @@
 | 独立定型数组返回、空数组、互调、完整回退、多次调用 | `arrays_return`、`array_result_type` |
 | 原生不可用时的公开 CLI 行为 | 用不存在的 `CXX` 运行夹具，检查自动模式仍有输出，强制原生返回 2 |
 | 推箱子全程交互与课程行数 | `sokoban-demo.in`、`sokoban-demo.out`、`apps/sokoban/main.mhx` |
+
+`tests/test_inspection.py` 逐字节比较导出单元和 JIT 源码，检查互递归依赖、旧缓存键兼容性与缺失信息。用不可加载的占位文件验证 `hit` 只看文件是否存在，并监测输入读取、解释器创建、启动子进程、加载动态库和创建目录等操作。
 
 `constructor_type`、`result_type`、`array_element_type` 从运行时错误迁移为静态错误，分别由同前缀的 `_dynamic` 夹具保留原运行时断言。`field_type`、`array_result_type`、`split_empty_type`、`slice_empty_type` 和 `default_typed` 均通过未标注的 `var` 访问，仍断言运行时错误。五类静态失败都有前置 `print` 的用例，黑盒测试要求整个脚本的标准输出为空。
 

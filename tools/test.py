@@ -30,10 +30,11 @@ class Case:
     unavailable: bool = False
     check_only: bool = False
     stats: tuple | None = None
+    options: tuple = ()
 
 
 def run(case, cwd=ROOT):
-    command = [sys.executable, "-m", "mhx", f"--engine={case.engine}"]
+    command = [sys.executable, "-m", "mhx", f"--engine={case.engine}", *case.options]
     if case.profile is not None:
         command.append("--profile")
     if case.check_only:
@@ -180,14 +181,87 @@ def compute_cases(engine):
 STATS_OUTPUT = "input\n2\n3\n9223372036854775808\n9223372036854775809\n9223372036854775808\n"
 
 
+def explanation(name, cache, params="n: int", result="int", arrays="(none)"):
+    return (f"Compute task: {name}\nEligible for native execution: yes\n"
+            f"Parameter types: {params}\nReturn type: {result}\nLocal arrays: {arrays}\n"
+            f"Integer policy: checked int64\nOverflow policy: exact interpreter replay\nCache: {cache}\n")
+
+
+def emitted_units(case, expected, cwd=ROOT):
+    result = run(case, cwd)
+    header = (ROOT / "native/jit_runtime.hpp").read_text(encoding="utf-8")
+    units = re.findall(r"// ===== BEGIN MHX ENTRY: (\w+) =====\n(.*?)"
+                       r"// ===== END MHX ENTRY: \1 =====\n", result.stdout, re.S)
+    rebuilt = "\n".join(f"// ===== BEGIN MHX ENTRY: {name} =====\n{body}"
+                        f"// ===== END MHX ENTRY: {name} =====\n" for name, body in units)
+    if (result.returncode or result.stderr or rebuilt != result.stdout
+            or [name for name, _ in units] != sorted(expected)):
+        print(f"FAIL C++ boundaries for {case.script}: exit={result.returncode}, "
+              f"entries={[name for name, _ in units]}, stderr={result.stderr!r}", file=sys.stderr)
+        return False
+    for name, body in units:
+        definitions = re.findall(r"^\S+ task_(\w+)\(.*\) \{$", body, re.M)
+        if (not body.startswith(header + "\n") or definitions != expected[name]
+                or body.count("MHX_EXPORT int mhx_run(") != 1
+                or f"deliver(task_{name}(" not in body):
+            print(f"FAIL C++ entry {name}: definitions={definitions}", file=sys.stderr)
+            return False
+    return True
+
+
+def inspection_checks(missing):
+    for mode in ("--emit-cpp", "--explain"):
+        options = (mode,)
+        yield check(Case("examples/hello.mhx", "No compute tasks found.\n", options=options))
+        yield check(fixture("inspect_compute", options=options, engine="native", env=missing,
+                            check_only=True, stats=(), profile={}))
+        yield check(fixture("compute_read_line", options=options, site=(2, 5),
+                            error=("StaticError", "E_COMPUTE_IMPURE")))
+        yield check(fixture("eof_syntax", options=options, error=("StaticError", "E_SYNTAX")))
+    result = run(fixture("inspect_compute", options=("--emit-cpp", "--explain")))
+    if (result.returncode == 2 and not result.stdout and "error:" in result.stderr
+            and "--emit-cpp" in result.stderr and "--explain" in result.stderr):
+        yield True
+    else:
+        print(f"FAIL mutually exclusive flags: {result}", file=sys.stderr)
+        yield False
+    yield emitted_units(Case("benchmarks/sieve.mhx", options=("--emit-cpp",)), {"sieve": ["sieve"]})
+    yield emitted_units(fixture("inspect_compute", options=("--emit-cpp",), env=missing,
+                                engine="native", stats=(), profile={}),
+                        {"idle": ["idle"], "inc": ["inc"], "twice": ["inc", "twice"], "unused": ["unused"]})
+    expected = "\n".join([
+        explanation("idle", "unknown", "(none)", "none"),
+        explanation("inc", "unknown"),
+        explanation("twice", "unknown"),
+        explanation("unused", "unknown", "xs: int[], enabled: bool", "bool[]",
+                    "flags: bool[], sample: int[], empty: bool[], work: int[]"),
+    ])
+    yield check(fixture("inspect_compute", options=("--explain",), env=missing,
+                        engine="native", stats=(), profile={}, stdout=expected))
+
+
 def cache_checks():
-    # A fresh package copy gives both subprocesses the same private build/jit.
+    # Inspect and build the same entries in a private build/jit.
     with TemporaryDirectory() as directory:
         root = Path(directory)
         shutil.copytree(ROOT / "mhx", root / "mhx", ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copytree(ROOT / "native", root / "native")
+        script = str(ROOT / "tests/stats.mhx")
+        cache = root / "build/jit"
+        yield emitted_units(Case(script, options=("--emit-cpp",), engine="native"),
+                            {"alpha": ["alpha"], "inc": ["inc"], "total": ["inc", "total"]}, root)
         for cached, compiled in ((0, 1), (1, 0)):
-            case = Case(str(ROOT / "tests/stats.mhx"), STATS_OUTPUT, "input\n", engine="native",
+            before = {p: p.stat().st_mtime_ns for p in cache.glob("*")}
+            expected = "\n".join([explanation("alpha", "miss"), explanation("inc", "miss"),
+                                  explanation("total", "hit" if cached else "miss")])
+            yield check(Case(script, stdout=expected, options=("--explain",), engine="native",
+                             stats=(), profile={}), root)
+            after = {p: p.stat().st_mtime_ns for p in cache.glob("*")}
+            unchanged = cache.exists() == bool(cached) and before == after
+            if not unchanged:
+                print("FAIL inspection modified the isolated cache", file=sys.stderr)
+            yield unchanged
+            case = Case(script, STATS_OUTPUT, "input\n", engine="native",
                         profile={"run": (1, 0, 0), "alpha": (1, 0, 1), "total": (4, 2, 2)},
                         stats=(("task alpha", 1, 0, 1, 0, 0, 0),
                                ("task total", 4, 2, 2, 0, cached, compiled),
@@ -252,6 +326,7 @@ def main():
     else:
         print(f"Native validation unavailable: {probe.stderr.strip()}", file=sys.stderr)
     results = [check(case) for case in cases]
+    results.extend(inspection_checks(missing))
     if native:
         results.extend(cache_checks())
     print(f"{sum(results)}/{len(results)} black-box cases passed"
